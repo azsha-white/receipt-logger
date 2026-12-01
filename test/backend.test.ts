@@ -13,6 +13,7 @@ const PNG = Buffer.from('not really a picture').toString('base64');
 
 function ready(): FakeGoogle & { session: string } {
   const g = makeGoogle();
+  Object.assign(g.ctx, { HASH_ROUNDS_MIN: 20, HASH_ROUNDS_MAX: 20 }); // quick here; the real setting has its own test
   g.gas.setup();
   assert.equal(g.gas.setPasscode_(PASS), '');
   return { ...g, session: signIn(g) };
@@ -124,7 +125,15 @@ test('1.3 changing the passcode signs both devices out; no passcode or token is 
 
   const everything = JSON.stringify([g.sheets.map((s) => s.grid), [...g.props], [...g.cache], g.ui.alerts]).toLowerCase();
   for (const secret of [PASS, 'bonnet cricket', g.session, other, third]) assert.equal(everything.includes(secret), false);
-  assert.equal(JSON.parse(g.props.get('PASSCODE')!).rounds >= 500, true);
+});
+
+test('1.3 at the real setting the passcode is hashed at least 500 rounds, and still lets its owner in', () => {
+  const g = makeGoogle();
+  g.gas.setup();
+  assert.equal(g.gas.setPasscode_(PASS), '');
+  const { rounds } = JSON.parse(g.props.get('PASSCODE')!);
+  assert.equal(rounds >= 500 && rounds <= 20000, true, String(rounds));
+  assert.match(signIn(g), /^[0-9a-f]{64}$/);
 });
 
 test('1.3 the repo holds no key, token, Sheet id or script address', () => {

@@ -128,7 +128,7 @@ function actionList_() {
   });
   return {
     receipts: receipts,
-    items: items.filter(function (it) { return seen[it.receipt_id]; }),
+    items: items.filter(function (it) { return seen[it.receipt_id]; }).map(publicItem_),
     photos: t.photos.rows.map(photoFromRow).filter(function (p) { return p.photo_id && seen[p.receipt_id]; }).map(publicPhoto_),
     paid_back: t.paidBack.rows.filter(function (r) { return readText(r[0]); }).map(function (r) {
       return { batch_id: readText(r[0]), receipt_id: readText(r[1]), amount_cents: readMoneyCell(r[2]).cents || 0, date: isDate_(r[3]) ? t.dayOf(r[3]) : readText(r[3]) };
@@ -138,6 +138,12 @@ function actionList_() {
       .map(function (r) { return readText(r[0]); }),
     sheet_url: t.ss.getUrl()
   };
+}
+
+/** An item as the page knows it. Whether its price cell can be read is told on the receipt. */
+function publicItem_(it) {
+  delete it.unreadable;
+  return it;
 }
 
 function publicPhoto_(p) {
@@ -154,7 +160,7 @@ function actionReceiptSave_(p) {
   return withLock_(function () {
     var t = openTabs_();
     var found = findReceipt_(t, input.receipt_id);
-    if (found && found.receipt.revision === p.revision) return { receipt: found.receipt, items: itemsOf_(t, input.receipt_id) };
+    if (found && found.receipt.revision === p.revision) return { receipt: found.receipt, items: itemsOf_(t, input.receipt_id).map(publicItem_) };
     if (!found && p.based_on !== '') fail_('NOT_FOUND', 'This receipt was deleted on the other device.');
     if (found && found.receipt.revision !== p.based_on) fail_('STALE', 'This receipt was changed on the other device.');
 
