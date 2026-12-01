@@ -4,6 +4,34 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-01 — One-page app, slice 1: come in and keep it (branch `one-page`, not released)
+
+The M0 check page is replaced by the first working slice of the one-page app: household passcode, photos kept first, a simple form, the list, deleting. Reading receipts is slice 2, so adding a photo leads to the form with the photo on screen. Not to be released on its own: a saved receipt stays "Needs finishing" in the Sheet because whose it is and who paid arrive in slice 2. The page names only what its form can fill in (`stillMissing` in `src/draft.ts` is the one thing slice 2 changes for that).
+
+**State now**
+- Observed: 69 node tests pass, `tsc --noEmit` is clean, and a headless Chromium drive on the fake backend passes 138 of 138 checks at 390 and 1280 wide (photos kept through closing and lost connections, saving, Use $X, deleting, two devices, passcode changed while typing).
+- Not run: the production build and the check that `dist/` holds no fake backend (too little free memory on the build computer that day). CI runs the build.
+- Not run, owner only: everything on real Google and real phones. docs/SETUP.md lists it. Do its first device check before slice 2.
+
+**Shape**
+- Page: `src/screens.ts` (screens, hash navigation), `src/state.ts` (list, photos, unsaved typing, save and delete), `src/queue.ts` (photos waiting in IndexedDB), `src/draft.ts` (form rules, pure), `src/client.ts` (the only caller of the script; session token), `src/api.ts` (transport), `src/dom.ts` (text-only element builder). `src/shared/receipts.js` holds the rules both sides use; `npm run sync-shared` copies it to `apps-script/Shared.js`.
+- Script: `Api.js` (routes), `Auth.js` (passcode, sessions, try limit), `Store.js` (Sheet), `Photos.js` (Drive), `Setup.js` (tabs, menu). Until a caller has a session every request gets the same `SIGN_IN` answer.
+- `npm run dev` serves the real apps-script files over in-memory fakes (`dev/fake-backend.ts`, `dev/fake-google.ts`).
+
+**Gotchas**
+- The photo queue stores ArrayBuffers (some phones cannot store Blobs) and makes photos smaller only when sending.
+- Every save carries a new `revision` id, reused only for an identical resend. The draft remembers what it sent, so a lost answer is not mistaken for the other person's change.
+- A message shown while a dialog is open must be inside the dialog (`placeToast`), or the backdrop covers it.
+- All free text and ids go into the Sheet with a leading apostrophe, so nothing turns into a formula or a date.
+- The date of a photo receipt is left empty and marked, because today would be a guess. A typed receipt starts with today.
+- The passcode hash uses few rounds in the backend tests (`HASH_ROUNDS_MIN/MAX` in `ready()`), with one test at the real setting.
+- The page's CSP allows inline style, the household script, and Google Fonts; nothing else.
+
+**Reach**
+Branch only. `main` and the live page are unchanged. Once released, the owner redoes setup with docs/SETUP.md.
+
+---
+
 # 2026-10-11 — v0.1.0: version number, "Update available" button, release flow (R23)
 
 The user asked, after the design freeze, that the app update whenever someone updates it, with an "update available" button they click, a GitHub repository, and a version number. The repo already existed from M0 (https://github.com/azsha-white/receipt-logger); this adds the rest.
