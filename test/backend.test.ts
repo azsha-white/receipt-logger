@@ -377,7 +377,7 @@ test('deleting one receipt leaves the rows of the others alone', () => {
   // Owner sorted the Items tab: rows of one receipt are no longer together.
   const grid = g.tab('Items').grid;
   grid.splice(1, grid.length - 1, ...[1, 3, 5, 2, 4, 6].map((i) => grid[i]));
-  g.tab('Paid back').grid.push(['B1', saved[1].receipt.receipt_id, 5, '2026-11-30']);
+  g.tab('Paid back').grid.push(['B1', String(saved[1].receipt.receipt_id), 5, '2026-11-30']);
   g.call(g.session, 'receipt.delete', { receipt_id: saved[1].receipt.receipt_id });
   assert.deepEqual(col(g, 'Receipts', 'Store'), ['Store 1', 'Store 3']);
   assert.deepEqual((col(g, 'Items', 'Description') as string[]).sort(), ['a1', 'a3', 'b1', 'b3']);
@@ -554,7 +554,7 @@ test('a cell the owner spoils in the Sheet makes the receipt Needs finishing, an
   g.tab('Receipts').grid[1][3] = 'about ten';
   const r = g.call(g.session, 'list').data.receipts[0];
   assert.deepEqual([r.total_cents, r.unreadable], [null, true]);
-  g.call(g.session, 'photo.add', photo(s.receipt.receipt_id));
+  g.call(g.session, 'photo.add', photo(String(s.receipt.receipt_id)));
   assert.equal(g.tab('Receipts').grid[1][3], 'about ten');
   assert.deepEqual(col(g, 'Receipts', 'Status'), ['Needs finishing']);
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEnvelope, isScriptUrl, parseApiResponse } from '../src/api.ts';
-import { fitInside, fromBase64, sniffImageFormat, toBase64 } from '../src/files.ts';
+import { fitInside, fromBase64, LONGEST_SIDE, sniffImageFormat } from '../src/files.ts';
 import { APPS_SCRIPT_URL } from '../src/config.ts';
 import { badAmounts, blankItem, draftOf, isBlank, newDraft, offeredTotal, sameTyping, stillMissing, toSave } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
@@ -41,15 +41,15 @@ test('sniffImageFormat recognises JPEG, PNG, WebP and HEIC by magic bytes', () =
 });
 
 test('1.8 photos are made smaller, never larger, and keep their shape', () => {
-  assert.deepEqual(fitInside(800, 600), { width: 800, height: 600 });
-  const big = fitInside(3000, 4000);
-  assert.equal(Math.max(big.width, big.height) < 4000, true);
-  assert.equal(Math.abs(big.width / big.height - 0.75) < 0.01, true);
+  assert.deepEqual(fitInside(800, 600), [800, 600]);
+  const [w, h] = fitInside(3000, 4000);
+  assert.equal(h, LONGEST_SIDE);
+  assert.ok(Math.abs(w / h - 0.75) < 0.01);
 });
 
-test('base64 there and back', async () => {
+test('a photo from the script becomes a picture again', async () => {
   const bytes = new Uint8Array(100000).map((_, i) => i % 251);
-  const back = fromBase64(await toBase64(new Blob([bytes])), 'image/png');
+  const back = fromBase64(Buffer.from(bytes).toString('base64'), 'image/png');
   assert.equal(back.type, 'image/png');
   assert.deepEqual(new Uint8Array(await back.arrayBuffer()), bytes);
 });
@@ -100,7 +100,7 @@ test('blank and unchanged forms are recognised', () => {
 
 test('a saved receipt opens as the form and goes back unchanged, parts the form does not show included', () => {
   const r: Receipt = {
-    receipt_id: ID, date: '2026-12-01', store: 'A', total_cents: -500, extra_cents: 0, for: 'Split', paid_by: 'Michael', split_how: 'Custom', michael_cents: -200,
+    receipt_id: ID, date: '2026-12-01', store: 'A', total_cents: -500, extra_cents: 0, for: 'Split', paid_by: 'Michael', split_how: 'amount', michael_cents: -200,
     source: 'photo', checked_at: '2026-12-01T00:00:00.000Z', reading: '', added_at: '', updated_at: '', revision: 'r1', unreadable: false,
   };
   const d = draftOf(r, [{ receipt_id: ID, item_id: 'i1', line: 1, description: 'x', qty: 2, amount_cents: -500, category: 'Other', for: 'Both', unsure: false }]);
@@ -108,7 +108,7 @@ test('a saved receipt opens as the form and goes back unchanged, parts the form 
   assert.equal(d.based_on, 'r1');
   assert.equal(back.receipt.total_cents, -500);
   assert.equal(back.receipt.michael_cents, -200);
-  assert.equal(back.receipt.split_how, 'Custom');
+  assert.equal(back.receipt.split_how, 'amount');
   assert.deepEqual(back.items, [{ item_id: 'i1', line: 1, description: 'x', qty: 2, amount_cents: -500, category: 'Other', for: 'Both', unsure: false }]);
 });
 
