@@ -1,7 +1,7 @@
-// The "Update available" button and the version label in the header (src/version.ts does the checking).
+// The "Update available" bar and the version label at the foot of the page (src/version.ts does the checking).
 import { PENDING_KEY, startUpdateWatch, versionKey, type VersionInfo } from './version.ts';
 
-type Elements = { versionLabel: HTMLElement; updateButton: HTMLButtonElement; notice: HTMLElement };
+type Elements = { versionLabel: HTMLElement; bar: HTMLElement; label: HTMLElement; updateButton: HTMLButtonElement; notice: HTMLElement };
 
 function readPending(): string | null {
   try { return sessionStorage.getItem(PENDING_KEY); } catch { return null; }
@@ -12,7 +12,7 @@ function writePending(value: string | null) {
 
 /** Mount the version label and the update button. `versionUrl` is where version.json lives on the server. */
 export function mountUpdateUi(el: Elements, current: VersionInfo, versionUrl: string, reload: () => void = () => location.reload()) {
-  el.versionLabel.textContent = `v${current.version}`;
+  el.versionLabel.textContent = `Version ${current.version}`;
   el.versionLabel.title = `Build ${current.build}`;
 
   // Did we just reload for an update? Say whether it arrived.
@@ -44,8 +44,8 @@ export function mountUpdateUi(el: Elements, current: VersionInfo, versionUrl: st
     current,
     onUpdate: (verdict) => {
       offered = verdict.remote;
-      el.updateButton.textContent = verdict.label;
-      el.updateButton.hidden = false;
+      el.label.textContent = verdict.label;
+      el.bar.hidden = false;
       el.notice.hidden = true;
     },
   });

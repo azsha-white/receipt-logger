@@ -1,9 +1,9 @@
-// Spike 4 helpers: what did the photo picker actually hand us?
-// The browser's `file.type` is a label; the first bytes of the file say what it really is.
+// What a picked file really is, and getting a photo ready to send.
+import { MAX_PHOTO_BYTES } from './shared/receipts.js';
 
 export type SniffedFormat = 'jpeg' | 'png' | 'webp' | 'heic' | 'unknown';
 
-/** Identify an image from its first 12+ bytes (magic numbers). */
+/** The real format from the first bytes: a phone can label HEIC bytes as image/jpeg. */
 export function sniffImageFormat(bytes: Uint8Array): SniffedFormat {
   const at = (i: number) => bytes[i] ?? -1;
   const ascii = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));
@@ -14,11 +14,48 @@ export function sniffImageFormat(bytes: Uint8Array): SniffedFormat {
   return 'unknown';
 }
 
-export type SpikeVerdict = { pass: boolean; summary: string };
+export const LONGEST_SIDE = 2000;
 
-/** Spike 4 passes when the file really is JPEG, PNG or WebP (Claude cannot read HEIC). */
-export function spike4Verdict(mime: string, sniffed: SniffedFormat): SpikeVerdict {
-  if (sniffed === 'heic') return { pass: false, summary: `FAIL: the file is HEIC (browser said "${mime || 'no type'}").` };
-  if (sniffed === 'unknown') return { pass: false, summary: `FAIL: not a recognised JPEG, PNG or WebP (browser said "${mime || 'no type'}").` };
-  return { pass: true, summary: `PASS: the file is really ${sniffed.toUpperCase()} (browser said "${mime || 'no type'}").` };
+/** The size to draw a picture at: never bigger than it is. */
+export function fitInside(width: number, height: number, longest = LONGEST_SIDE): [number, number] {
+  const k = Math.min(1, longest / Math.max(width, height));
+  return [Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k))];
+}
+
+/** Turned the right way up, at most 2000 px, JPEG. What the browser cannot open is sent as it is. */
+export async function readyToSend(bytes: ArrayBuffer, type: string): Promise<{ mime: string; blob: Blob }> {
+  const drawn = await redraw(new Blob([bytes], { type })).catch(() => null);
+  if (drawn) return { mime: 'image/jpeg', blob: drawn };
+  if (bytes.byteLength > MAX_PHOTO_BYTES) throw new Error('TOO_BIG');
+  const sniffed = sniffImageFormat(new Uint8Array(bytes, 0, Math.min(16, bytes.byteLength)));
+  const mime = sniffed !== 'unknown' ? `image/${sniffed}` : /^image\/[a-z0-9.+-]{1,40}$/.test(type) ? type : 'application/octet-stream';
+  return { mime, blob: new Blob([bytes], { type: mime }) };
+}
+
+async function redraw(blob: Blob): Promise<Blob | null> {
+  const picture = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const [width, height] = fitInside(picture.width, picture.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const pen = canvas.getContext('2d');
+  if (!pen) return null;
+  pen.fillStyle = '#fff';
+  pen.fillRect(0, 0, width, height);
+  pen.drawImage(picture, 0, 0, width, height);
+  picture.close();
+  return new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+}
+
+export function toBase64(blob: Blob): Promise<string> {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result).replace(/^[^,]*,/, ''));
+    reader.onerror = () => fail(reader.error ?? new Error('The photo could not be read.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function fromBase64(base64: string, mime: string): Blob {
+  return new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: mime });
 }

@@ -1,46 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEnvelope, checkConfig, parseApiResponse } from '../src/api.ts';
-import { decodeJwtPayload } from '../src/token.ts';
-import { sniffImageFormat, spike4Verdict } from '../src/files.ts';
-import { APPS_SCRIPT_URL, GOOGLE_CLIENT_ID } from '../src/config.ts';
+import { buildEnvelope, isScriptUrl, parseApiResponse } from '../src/api.ts';
+import { fitInside, fromBase64, sniffImageFormat, toBase64 } from '../src/files.ts';
+import { APPS_SCRIPT_URL } from '../src/config.ts';
+import { badAmounts, blankItem, draftOf, isBlank, newDraft, offeredTotal, sameTyping, stillMissing, toSave } from '../src/draft.ts';
+import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
+import type { Receipt } from '../src/shared/receipts.js';
 
-test('committed placeholders read as "not configured"', () => {
-  const state = checkConfig(GOOGLE_CLIENT_ID, APPS_SCRIPT_URL);
-  assert.equal(state.configured, false);
-  if (!state.configured) assert.equal(state.missing.length, 2);
-});
-
-test('real-shaped values read as configured', () => {
-  const state = checkConfig('1234-abc.apps.googleusercontent.com', 'https://script.google.com/macros/s/AKfy_cb-123/exec');
-  assert.deepEqual(state, { configured: true });
-});
-
-test('a /dev URL or a missing /exec is not accepted', () => {
-  assert.equal(checkConfig('1-a.apps.googleusercontent.com', 'https://script.google.com/macros/s/AKfy/dev').configured, false);
+test('only a deployed script address counts as set up', () => {
+  assert.equal(isScriptUrl(APPS_SCRIPT_URL), APPS_SCRIPT_URL !== 'PASTE_APPS_SCRIPT_URL_HERE');
+  assert.equal(isScriptUrl('PASTE_APPS_SCRIPT_URL_HERE'), false);
+  assert.equal(isScriptUrl('https://script.google.com/macros/s/AKfy_cb-123/exec'), true);
+  assert.equal(isScriptUrl('https://script.google.com/macros/s/AKfy/dev'), false);
 });
 
 test('envelope matches DATA.md section 4', () => {
-  assert.deepEqual(JSON.parse(buildEnvelope('tok', 'whoami')), { id_token: 'tok', action: 'whoami', payload: {} });
+  assert.deepEqual(JSON.parse(buildEnvelope('tok', 'list')), { session: 'tok', action: 'list', payload: {} });
 });
 
-test('parseApiResponse: ok, error, HTML page, wrong shape', () => {
-  assert.deepEqual(parseApiResponse('{"ok":true,"data":{"email":"a@b.c"}}'), { ok: true, data: { email: 'a@b.c' } });
-  assert.deepEqual(parseApiResponse('{"ok":false,"error":{"code":"NOT_A_MEMBER","message":"no"}}'),
-    { ok: false, error: { code: 'NOT_A_MEMBER', message: 'no' } });
+test('parseApiResponse: ok, error, seconds, HTML page, wrong shape', () => {
+  assert.deepEqual(parseApiResponse('{"ok":true,"data":{"saved":true}}'), { ok: true, data: { saved: true } });
+  assert.deepEqual(parseApiResponse('{"ok":false,"error":{"code":"SIGN_IN","message":"no"}}'), { ok: false, error: { code: 'SIGN_IN', message: 'no' } });
+  assert.deepEqual(parseApiResponse('{"ok":false,"error":{"code":"WAIT","message":"no","seconds":90}}'), { ok: false, error: { code: 'WAIT', message: 'no', seconds: 90 } });
   const html = parseApiResponse('<!DOCTYPE html><html><body>TypeError: x is not a function</body></html>');
   assert.equal(html.ok, false);
   if (!html.ok) assert.equal(html.error.code, 'NOT_JSON');
   const odd = parseApiResponse('{"hello":1}');
   assert.equal(odd.ok, false);
   if (!odd.ok) assert.equal(odd.error.code, 'BAD_ENVELOPE');
-});
-
-test('decodeJwtPayload reads base64url claims, rejects junk', () => {
-  const payload = Buffer.from(JSON.stringify({ email: 'ü@example.com', exp: 123 })).toString('base64url');
-  assert.deepEqual(decodeJwtPayload(`h.${payload}.s`), { email: 'ü@example.com', exp: 123 });
-  assert.equal(decodeJwtPayload('not-a-jwt'), null);
-  assert.equal(decodeJwtPayload('a.!!!.c'), null);
 });
 
 test('sniffImageFormat recognises JPEG, PNG, WebP and HEIC by magic bytes', () => {
@@ -53,7 +40,191 @@ test('sniffImageFormat recognises JPEG, PNG, WebP and HEIC by magic bytes', () =
   assert.equal(sniffImageFormat(b(1, 2, 3)), 'unknown');
 });
 
-test('spike4Verdict fails HEIC even when the browser labels it image/jpeg', () => {
-  assert.equal(spike4Verdict('image/jpeg', 'heic').pass, false);
-  assert.equal(spike4Verdict('image/jpeg', 'jpeg').pass, true);
+test('1.8 photos are made smaller, never larger, and keep their shape', () => {
+  assert.deepEqual(fitInside(800, 600), { width: 800, height: 600 });
+  const big = fitInside(3000, 4000);
+  assert.equal(Math.max(big.width, big.height) < 4000, true);
+  assert.equal(Math.abs(big.width / big.height - 0.75) < 0.01, true);
+});
+
+test('base64 there and back', async () => {
+  const bytes = new Uint8Array(100000).map((_, i) => i % 251);
+  const back = fromBase64(await toBase64(new Blob([bytes])), 'image/png');
+  assert.equal(back.type, 'image/png');
+  assert.deepEqual(new Uint8Array(await back.arrayBuffer()), bytes);
+});
+
+// ---- the form
+
+const ID = '01J0000000000000000000000A';
+
+test('1.9 the form saves Item and Price rows, skipping empty and deleted ones', () => {
+  const d = newDraft(ID, 'typed', '2026-12-01');
+  d.store = ' Corner shop ';
+  d.total = '12.50';
+  d.items = [
+    { ...blankItem([]), description: 'Milk', amount: '$4.00' },
+    { ...blankItem([]), description: 'Gone', amount: '9', gone: true },
+    blankItem([]),
+    { ...blankItem([]), description: 'Bread', amount: 'abc' },
+  ];
+  const { receipt, items } = toSave(d);
+  assert.equal(receipt.store, 'Corner shop');
+  assert.equal(receipt.total_cents, 1250);
+  assert.equal(receipt.extra_cents, null);
+  assert.deepEqual(items.map((i) => [i.line, i.description, i.amount_cents]), [[1, 'Milk', 400], [2, 'Bread', null]]);
+  assert.equal(badAmounts(d), 1);
+});
+
+test('1.10 the total is offered only while it is empty, and nothing is filled in by itself', () => {
+  const d = newDraft(ID, 'typed', '');
+  assert.equal(offeredTotal(d), null);
+  d.items[0] = { ...d.items[0], description: 'Milk', amount: '4' };
+  d.extra = '0.50';
+  assert.equal(offeredTotal(d), '4.50');
+  assert.equal(toSave(d).receipt.total_cents, null);
+  d.total = '99';
+  assert.equal(offeredTotal(d), null);
+});
+
+test('blank and unchanged forms are recognised', () => {
+  const d = newDraft(ID, 'typed', '2026-12-01');
+  assert.equal(isBlank(d), true);
+  const same = structuredClone(d);
+  same.sent = ['x'];
+  assert.equal(sameTyping(d, same), true);
+  same.store = 'A';
+  assert.equal(isBlank(same), false);
+  assert.equal(sameTyping(d, same), false);
+});
+
+test('a saved receipt opens as the form and goes back unchanged, parts the form does not show included', () => {
+  const r: Receipt = {
+    receipt_id: ID, date: '2026-12-01', store: 'A', total_cents: -500, extra_cents: 0, for: 'Split', paid_by: 'Michael', split_how: 'Custom', michael_cents: -200,
+    source: 'photo', checked_at: '2026-12-01T00:00:00.000Z', reading: '', added_at: '', updated_at: '', revision: 'r1', unreadable: false,
+  };
+  const d = draftOf(r, [{ receipt_id: ID, item_id: 'i1', line: 1, description: 'x', qty: 2, amount_cents: -500, category: 'Other', for: 'Both', unsure: false }]);
+  const back = toSave(d);
+  assert.equal(d.based_on, 'r1');
+  assert.equal(back.receipt.total_cents, -500);
+  assert.equal(back.receipt.michael_cents, -200);
+  assert.equal(back.receipt.split_how, 'Custom');
+  assert.deepEqual(back.items, [{ item_id: 'i1', line: 1, description: 'x', qty: 2, amount_cents: -500, category: 'Other', for: 'Both', unsure: false }]);
+});
+
+test('what is still missing is said in words, and only what the form can fill in', () => {
+  const r: Receipt = {
+    receipt_id: ID, date: '', store: '', total_cents: null, extra_cents: null, for: '', paid_by: '', split_how: '', michael_cents: null,
+    source: 'typed', checked_at: 'x', reading: '', added_at: '', updated_at: '', revision: 'r1', unreadable: false,
+  };
+  assert.deepEqual(stillMissing(r).sort(), ['the date', 'the total']);
+  assert.deepEqual(stillMissing({ ...r, date: '2026-12-01', total_cents: 1 }), []);
+});
+
+// ---- photos waiting to be sent
+
+function memory(): QueueStore & { kept: Map<string, Waiting> } {
+  const kept = new Map<string, Waiting>();
+  return {
+    kept,
+    all: async () => [...kept.values()].map((w) => ({ ...w })),
+    put: async (w) => { kept.set(w.photo_id, { ...w }); },
+    remove: async (id) => { kept.delete(id); },
+  };
+}
+const photo = (n: number, receipt = 'r'): Waiting => ({ photo_id: 'p' + n, receipt_id: receipt, order: n, type: 'image/jpeg', bytes: new ArrayBuffer(4), tries: 0 });
+const settle = () => new Promise((done) => setTimeout(done, 5));
+
+function queueWith(store: QueueStore, send: (w: Waiting) => Promise<boolean>) {
+  const planned: { fn: () => void; ms: number }[] = [];
+  const sent: [string, boolean][] = [];
+  const q = createQueue({
+    store, send, isFinal: (e) => e instanceof Error && e.message === 'SIGN_IN', onChange: () => {},
+    onSent: (w, saved) => { sent.push([w.photo_id, saved]); }, later: (fn, ms) => { planned.push({ fn, ms }); },
+  });
+  return { q, planned, sent };
+}
+
+test('1.8 a photo is kept on the device before it is sent, and dropped only once the script has it', async () => {
+  const store = memory();
+  let answer: (v: boolean) => void = () => {};
+  const seen: boolean[] = [];
+  const { q, sent } = queueWith(store, (w) => new Promise((done) => { seen.push(store.kept.has(w.photo_id)); answer = done; }));
+  await q.add(photo(1));
+  await settle();
+  assert.deepEqual(seen, [true]);
+  assert.equal(store.kept.size, 1);
+  answer(true);
+  await settle();
+  assert.equal(store.kept.size, 0);
+  assert.deepEqual(sent, [['p1', true]]);
+});
+
+test('1.8 a failed photo stays and is tried again, less and less often', async () => {
+  const store = memory();
+  let down = true;
+  const { q, planned } = queueWith(store, async () => { if (down) throw new Error('NETWORK'); return true; });
+  await q.add(photo(1));
+  await settle();
+  assert.equal(store.kept.size, 1);
+  assert.ok(q.errorOf('p1'));
+  planned[0].fn();
+  await settle();
+  assert.equal(planned.length, 2);
+  assert.ok(planned[1].ms > planned[0].ms);
+  down = false;
+  planned[1].fn();
+  await settle();
+  assert.equal(store.kept.size, 0);
+  assert.equal(q.errorOf('p1'), undefined);
+});
+
+test('1.8 a photo left from an earlier visit is sent on the next one', async () => {
+  const store = memory();
+  store.kept.set('p1', { ...photo(1), tries: 2 });
+  const { q, sent } = queueWith(store, async () => true);
+  await q.start();
+  q.kick();
+  await settle();
+  assert.deepEqual(sent, [['p1', true]]);
+});
+
+test('1.8 signed out: sending stops, nothing is lost, and it goes on after signing in', async () => {
+  const store = memory();
+  let out = true;
+  let calls = 0;
+  const { q, planned } = queueWith(store, async () => { calls++; if (out) throw new Error('SIGN_IN'); return true; });
+  await q.add(photo(1));
+  await q.add(photo(2));
+  await settle();
+  assert.equal(planned.length, 0);
+  assert.equal(store.kept.size, 2);
+  out = false;
+  const before = calls;
+  q.kick();
+  await settle();
+  assert.equal(calls, before + 2);
+  assert.equal(store.kept.size, 0);
+});
+
+test('1.11 holding a receipt waits for its photo on the way and sends no more of it', async () => {
+  const store = memory();
+  let answer: (v: boolean) => void = () => {};
+  const started: string[] = [];
+  const { q } = queueWith(store, (w) => new Promise((done) => { started.push(w.photo_id); answer = done; }));
+  await q.add(photo(1));
+  await q.add(photo(2));
+  let held = false;
+  const holding = q.hold('r').then(() => { held = true; });
+  await settle();
+  assert.equal(held, false);
+  answer(true);
+  await holding;
+  await settle();
+  assert.deepEqual(started, ['p1']);
+  await q.remove('p2');
+  q.release('r');
+  await settle();
+  assert.deepEqual(started, ['p1']);
+  assert.equal(store.kept.size, 0);
 });

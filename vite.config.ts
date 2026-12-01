@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { readFileSync } from 'node:fs';
+import { fakeBackend } from './dev/fake-backend.ts';
 
 // GitHub Pages serves this repo at https://azsha-white.github.io/receipt-logger/
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
@@ -26,5 +27,5 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
     __BUILD_ID__: JSON.stringify(buildId),
   },
-  plugins: [versionFile()],
+  plugins: [versionFile(), fakeBackend()], // the fake backend runs under "npm run dev" only
 });
