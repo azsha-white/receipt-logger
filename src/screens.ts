@@ -1,5 +1,5 @@
 // The screens: the list underneath, and what opens on top of it (add, form, receipt, saved).
-import { button, h, longDay, shortDay, title, toast } from './dom.ts';
+import { button, h, longDay, placeToast, shortDay, title, toast } from './dom.ts';
 import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
   addPhotos, categories, deletePhoto, deleteReceipt, draftFor, dropDraft, isAllThereIs, itemsOf, keepDraft, newId, onChange, photosOf, pictureOf,
@@ -44,13 +44,18 @@ function exists(id: string): boolean {
   return id === fresh || ((S.loaded || S.problem !== '') && rows().some((r) => r.id === id));
 }
 
+function closeSheet() {
+  if (sheet.open) sheet.close();
+  placeToast();
+  sheet.replaceChildren();
+}
+
 function show() {
   stopLive.forEach((stop) => stop());
   stopLive = [];
   document.body.classList.toggle('locked', !isSignedIn());
   if (!isSignedIn()) {
-    if (sheet.open) sheet.close();
-    sheet.replaceChildren();
+    closeSheet();
     app.replaceChildren(lockScreen());
     drawnHome = '';
     return;
@@ -62,13 +67,10 @@ function show() {
     at.name === 'form' && exists(at.id) ? formScreen(at.id) :
     at.name === 'receipt' && receiptOf(at.id) ? receiptScreen(at.id) :
     at.name === 'saved' && saved ? savedScreen(saved.receipt, saved.unread) : null;
-  if (!over) {
-    if (sheet.open) sheet.close();
-    sheet.replaceChildren();
-    return;
-  }
+  if (!over) return closeSheet();
   sheet.replaceChildren(h('div', { class: 'dtop' }, button('Close', 'link', close)), over);
   if (!sheet.open) sheet.showModal();
+  placeToast();
   sheet.scrollTop = 0;
   sheet.querySelector('h1')?.focus({ preventScroll: true });
 }
@@ -275,7 +277,7 @@ function photoBlock(receiptId: string, editing: boolean): HTMLElement {
   };
 
   const zoom = (p: ShownPhoto) => h('div', { class: 'zoom' },
-    picture(p, 'Photo of the receipt'),
+    asking ? null : picture(p, 'Photo of the receipt'),
     asking
       ? h('div', { class: 'confirm', role: 'alert' },
           h('p', {}, isAllThereIs(receiptId) ? 'Delete this photo? It is all there is of this receipt, so the receipt goes too.' : 'Delete this photo? The amounts stay as they are.'),
@@ -294,8 +296,13 @@ function photoBlock(receiptId: string, editing: boolean): HTMLElement {
             }),
             button('Keep it', 'second', () => { asking = false; draw(true); })))
       : h('div', { class: 'pair' },
-          button('Delete this photo', 'link', () => { asking = true; draw(true); }),
-          button('Close photo', 'link', () => { open = ''; draw(true); })));
+          button('Delete this photo', 'link', () => {
+            asking = true;
+            draw(true);
+            block.querySelector('.confirm')!.scrollIntoView({ block: 'center' });
+          }),
+          button('Close photo', 'link', () => { open = ''; draw(true); })),
+    asking ? picture(p, 'Photo of the receipt') : null);
 
   draw();
   live(draw);
@@ -375,21 +382,20 @@ function formScreen(id: string): HTMLElement {
         return h('li', { class: 'gone' }, h('span', {}, (it.description.trim() || 'Item') + ' deleted'),
           button('Undo', 'link', () => { it.gone = false; touched(); drawItems(); }, { 'aria-label': 'Undo, bring back ' + name() }));
       }
-      const what = h('input', { id: 'n' + at, value: it.description, autocomplete: 'off', oninput: () => { it.description = what.value; touched(); } });
+      const what = h('input', { id: 'n' + at, value: it.description, autocomplete: 'off', oninput: () => { it.description = what.value; del.setAttribute('aria-label', 'Delete ' + name()); touched(); } });
       const price = h('input', { id: 'p' + at, value: it.amount, inputmode: 'decimal', autocomplete: 'off', oninput: () => { it.amount = price.value; mark(price, isBadAmount(it.amount)); touched(); } });
       mark(price, isBadAmount(it.amount));
       const names = categories();
       const cat = h('select', { class: 'cat', id: 'c' + at, 'aria-label': 'Category', onchange: () => { it.category = cat.value; touched(); } },
         ...(names.includes(it.category) ? names : [it.category, ...names]).map((c) => h('option', { value: c }, c)));
       cat.value = it.category;
-      return h('li', { class: 'open' },
-        h('label', {}, 'Item', what), h('label', { class: 'amt' }, 'Price', price), cat,
-        button('Delete', 'link', () => {
-          if (it.description.trim() || it.amount.trim()) it.gone = true;
-          else d.items.splice(at, 1);
-          touched();
-          drawItems();
-        }, { 'aria-label': 'Delete ' + name() }));
+      const del = button('Delete', 'link', () => {
+        if (it.description.trim() || it.amount.trim()) it.gone = true;
+        else d.items.splice(at, 1);
+        touched();
+        drawItems();
+      }, { 'aria-label': 'Delete ' + name() });
+      return h('li', { class: 'open' }, h('label', {}, 'Item', what), h('label', { class: 'amt' }, 'Price', price), cat, del);
     }));
   }
 

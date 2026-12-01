@@ -40,7 +40,7 @@ test('sniffImageFormat recognises JPEG, PNG, WebP and HEIC by magic bytes', () =
   assert.equal(sniffImageFormat(b(1, 2, 3)), 'unknown');
 });
 
-test('1.8 photos are made smaller, never larger, and keep their shape', () => {
+test('photos are made smaller, never larger, and keep their shape', () => {
   assert.deepEqual(fitInside(800, 600), [800, 600]);
   const [w, h] = fitInside(3000, 4000);
   assert.equal(h, LONGEST_SIDE);
@@ -58,7 +58,7 @@ test('a photo from the script becomes a picture again', async () => {
 
 const ID = '01J0000000000000000000000A';
 
-test('1.9 the form saves Item and Price rows, skipping empty and deleted ones', () => {
+test('1.8 the form saves Item and Price rows, skipping empty and deleted ones', () => {
   const d = newDraft(ID, 'typed', '2026-12-01');
   d.store = ' Corner shop ';
   d.total = '12.50';
@@ -76,7 +76,7 @@ test('1.9 the form saves Item and Price rows, skipping empty and deleted ones', 
   assert.equal(badAmounts(d), 1);
 });
 
-test('1.10 the total is offered only while it is empty, and nothing is filled in by itself', () => {
+test('1.9 the total is offered only while it is empty, and nothing is filled in by itself', () => {
   const d = newDraft(ID, 'typed', '');
   assert.equal(offeredTotal(d), null);
   d.items[0] = { ...d.items[0], description: 'Milk', amount: '4' };
@@ -112,7 +112,7 @@ test('a saved receipt opens as the form and goes back unchanged, parts the form 
   assert.deepEqual(back.items, [{ item_id: 'i1', line: 1, description: 'x', qty: 2, amount_cents: -500, category: 'Other', for: 'Both', unsure: false }]);
 });
 
-test('what is still missing is said in words, and only what the form can fill in', () => {
+test('1.10 what is still missing is said in words, and only what the form can fill in', () => {
   const r: Receipt = {
     receipt_id: ID, date: '', store: '', total_cents: null, extra_cents: null, for: '', paid_by: '', split_how: '', michael_cents: null,
     source: 'typed', checked_at: 'x', reading: '', added_at: '', updated_at: '', revision: 'r1', unreadable: false,
@@ -145,7 +145,7 @@ function queueWith(store: QueueStore, send: (w: Waiting) => Promise<boolean>) {
   return { q, planned, sent };
 }
 
-test('1.8 a photo is kept on the device before it is sent, and dropped only once the script has it', async () => {
+test('1.5 a photo is kept on the device before it is sent, and dropped only once the script has it', async () => {
   const store = memory();
   let answer: (v: boolean) => void = () => {};
   const seen: boolean[] = [];
@@ -160,7 +160,7 @@ test('1.8 a photo is kept on the device before it is sent, and dropped only once
   assert.deepEqual(sent, [['p1', true]]);
 });
 
-test('1.8 a failed photo stays and is tried again, less and less often', async () => {
+test('1.6 a failed photo stays and is tried again, less and less often', async () => {
   const store = memory();
   let down = true;
   const { q, planned } = queueWith(store, async () => { if (down) throw new Error('NETWORK'); return true; });
@@ -179,7 +179,7 @@ test('1.8 a failed photo stays and is tried again, less and less often', async (
   assert.equal(q.errorOf('p1'), undefined);
 });
 
-test('1.8 a photo left from an earlier visit is sent on the next one', async () => {
+test('1.6 a photo left from an earlier visit is sent on the next one', async () => {
   const store = memory();
   store.kept.set('p1', { ...photo(1), tries: 2 });
   const { q, sent } = queueWith(store, async () => true);
@@ -189,7 +189,7 @@ test('1.8 a photo left from an earlier visit is sent on the next one', async () 
   assert.deepEqual(sent, [['p1', true]]);
 });
 
-test('1.8 signed out: sending stops, nothing is lost, and it goes on after signing in', async () => {
+test('1.6 signed out: sending stops, nothing is lost, and it goes on after signing in', async () => {
   const store = memory();
   let out = true;
   let calls = 0;

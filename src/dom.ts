@@ -22,13 +22,18 @@ export const button = (text: string, cls: string, onclick: () => void, props: Pr
 /** The heading of a screen. It takes the focus when the screen opens. */
 export const title = (text: string) => h('h1', { tabindex: '-1' }, text);
 
+const toastBox = document.getElementById('toast')!;
+const sheet = document.getElementById('sheet') as HTMLDialogElement;
+/** An open dialog covers everything outside it, so the message goes inside. */
+export const placeToast = () => (sheet.open ? sheet : document.body).append(toastBox);
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function toast(text: string) {
-  const el = document.getElementById('toast')!;
-  el.textContent = text;
-  el.classList.add('on');
+  placeToast();
+  toastBox.textContent = text;
+  toastBox.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('on'), 4000);
+  toastTimer = setTimeout(() => toastBox.classList.remove('on'), 4000);
 }
 
 const asDate = (day: string) => new Date(day + 'T12:00:00');
