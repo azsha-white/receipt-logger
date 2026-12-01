@@ -1,0 +1,290 @@
+// GENERATED from src/shared/receipts.js by "npm run sync-shared". Do not edit.
+
+// Pure rules shared by the page and the Apps Script backend: money, status, dates, cleaning of typed values.
+// Plain JavaScript, no imports, no browser or Google services. The backend runs a generated copy of this file:
+// after editing, run "npm run sync-shared" (a test fails while the two differ).
+
+/**
+ * @typedef {'' | 'Michael' | 'Sarah' | 'Split'} Whose
+ * @typedef {'' | 'Michael' | 'Sarah'} Payer
+ * @typedef {'' | 'even' | 'amount' | 'by_item'} SplitHow
+ * @typedef {{ receipt_id: string, date: string, store: string, total_cents: number | null, extra_cents: number | null,
+ *   for: Whose, paid_by: Payer, split_how: SplitHow, michael_cents: number | null, source: 'photo' | 'typed' }} ReceiptInput
+ * @typedef {ReceiptInput & { checked_at: string, reading: string, added_at: string, updated_at: string, revision: string,
+ *   unreadable: boolean }} Receipt
+ * @typedef {{ item_id: string, line: number, description: string, qty: number | null, amount_cents: number | null,
+ *   category: string, for: 'Both' | 'Sarah' | 'Michael', unsure: boolean }} Item
+ * @typedef {{ photo_id: string, receipt_id: string, order: number, mime: string, saved: boolean }} PhotoEntry
+ */
+
+/** Default categories: [name, keywords]. The household can edit the Sheet's Categories tab. */
+const DEFAULT_CATEGORIES = [
+  ['Groceries', 'supermarket, grocery, produce, dairy, meat, bakery'],
+  ['Dining', 'restaurant, cafe, coffee, takeout, delivery, bar'],
+  ['Household', 'cleaning, paper towels, detergent, hardware, kitchen'],
+  ['Health', 'pharmacy, prescription, vitamins, doctor, dental'],
+  ['Transport', 'gas, fuel, parking, toll, transit, rideshare'],
+  ['Entertainment', 'movies, games, streaming, books, events'],
+  ['Clothing', 'apparel, shoes, clothes'],
+  ['Kids', 'school, toys, diapers, childcare'],
+  ['Pets', 'pet food, vet, litter'],
+  ['Gifts', 'gift, gift card, flowers'],
+  ['Utilities', 'electric, water, internet, phone'],
+  ['Other', ''],
+];
+
+/** The category of the line that holds a difference between the printed total and the items. Reserved. */
+const NOT_MATCHED = 'Not matched';
+const FIRST_CATEGORY = 'Groceries';
+
+/** No amount over 99,999.99. */
+const MAX_CENTS = 9999999;
+const MAX_ITEMS = 500;
+/** Largest photo the app will store, in bytes. */
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+// ---- ids
+
+const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/**
+ * ULID: 10 characters of millisecond time, then 16 random ones.
+ * @param {number} nowMs
+ * @param {() => number} randomFn returns [0, 1)
+ */
+function newUlid(nowMs, randomFn) {
+  let t = Math.floor(nowMs);
+  let time = '';
+  for (let i = 0; i < 10; i++) {
+    time = ULID_ALPHABET.charAt(t % 32) + time;
+    t = Math.floor(t / 32);
+  }
+  let rand = '';
+  for (let j = 0; j < 16; j++) rand += ULID_ALPHABET.charAt(Math.floor(randomFn() * 32));
+  return time + rand;
+}
+
+/** @param {unknown} v */
+function isUlid(v) {
+  return typeof v === 'string' && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(v);
+}
+
+// ---- money, in whole cents
+
+/**
+ * Read a typed amount: "12.5", "$1,234.56", "-3.00", "3.00-". Null when it is empty or not an amount.
+ * @param {unknown} text
+ * @returns {number | null}
+ */
+function parseMoney(text) {
+  let s = String(text === null || text === undefined ? '' : text).replace(/[\s$]/g, '').replace(/−/g, '-');
+  if (/^-?\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.'); // a phone keypad with a decimal comma
+  s = s.replace(/,(?=\d{3}(\D|$))/g, '');
+  const m = /^(-?)(\d{0,5})(?:\.(\d{0,2}))?(-?)$/.exec(s);
+  if (!m || (!m[2] && !m[3]) || (m[1] && m[4])) return null;
+  const cents = Number(m[2] || 0) * 100 + Number((m[3] || '').padEnd(2, '0'));
+  return (m[1] || m[4]) && cents ? -cents : cents;
+}
+
+/** @param {number} cents */
+function formatMoney(cents) {
+  const a = Math.abs(cents);
+  return (cents < 0 ? '-' : '') + '$' + String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+$)/g, ',') + '.' + String(a % 100).padStart(2, '0');
+}
+
+/** For an input box: no dollar sign or commas. @param {number | null} cents */
+function plainMoney(cents) {
+  return cents === null ? '' : formatMoney(cents).replace(/[$,]/g, '');
+}
+
+/** @param {unknown} v */
+function centsOrNull(v) {
+  return typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= MAX_CENTS ? v : null;
+}
+
+/** @param {{ amount_cents: number | null }[]} items */
+function itemsSum(items) {
+  return items.reduce((n, i) => n + (i.amount_cents || 0), 0);
+}
+
+/**
+ * What "Use $X" offers for an empty total: items plus tax and tip. Null when no item has a price.
+ * @param {{ amount_cents: number | null }[]} items
+ * @param {number | null} extraCents
+ */
+function suggestedTotal(items, extraCents) {
+  if (!items.some((i) => i.amount_cents !== null)) return null;
+  return centsOrNull(itemsSum(items) + (extraCents || 0));
+}
+
+// ---- dates
+
+/** @param {unknown} v "YYYY-MM-DD", a real calendar day */
+function isDay(v) {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d\d)-(\d\d)$/.exec(v) : null;
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toISOString().slice(0, 10) === v && Number(m[1]) >= 1900;
+}
+
+// ---- cleaning what a person typed (never a reason to refuse a save)
+
+/** One line of plain text. @param {unknown} v @param {number} max */
+function cleanText(v, max) {
+  return String(v === null || v === undefined ? '' : v).replace(/[\s\u0000-\u001f]+/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * @template {string} T
+ * @param {unknown} v
+ * @param {readonly T[]} allowed
+ * @param {T} otherwise
+ * @returns {T}
+ */
+function oneOf(v, allowed, otherwise) {
+  const hit = allowed.find((a) => a === v);
+  return hit === undefined ? otherwise : hit;
+}
+
+/** @param {any} r @returns {ReceiptInput} */
+function cleanReceipt(r) {
+  return {
+    receipt_id: String(r.receipt_id),
+    date: isDay(r.date) ? r.date : '',
+    store: cleanText(r.store, 120),
+    total_cents: centsOrNull(r.total_cents),
+    extra_cents: centsOrNull(r.extra_cents),
+    for: oneOf(r.for, /** @type {const} */ (['', 'Michael', 'Sarah', 'Split']), ''),
+    paid_by: oneOf(r.paid_by, /** @type {const} */ (['', 'Michael', 'Sarah']), ''),
+    split_how: oneOf(r.split_how, /** @type {const} */ (['', 'even', 'amount', 'by_item']), ''),
+    michael_cents: centsOrNull(r.michael_cents),
+    source: oneOf(r.source, /** @type {const} */ (['typed', 'photo']), 'typed'),
+  };
+}
+
+/**
+ * Item rows in order; rows with neither a name nor a price are dropped.
+ * @param {any[]} list
+ * @returns {Item[]}
+ */
+function cleanItems(list) {
+  /** @type {Item[]} */
+  const out = [];
+  list.forEach((i) => {
+    const description = cleanText(i && i.description, 200);
+    const amount = centsOrNull(i && i.amount_cents);
+    if (!description && amount === null) return;
+    const category = cleanText(i.category, 40);
+    out.push({
+      item_id: isUlid(i.item_id) ? i.item_id : '',
+      line: out.length + 1,
+      description,
+      qty: typeof i.qty === 'number' && isFinite(i.qty) ? i.qty : null,
+      amount_cents: amount,
+      category: !category || category === NOT_MATCHED ? 'Other' : category,
+      for: oneOf(i.for, /** @type {const} */ (['Both', 'Sarah', 'Michael']), 'Both'),
+      unsure: i.unsure === true,
+    });
+  });
+  return out;
+}
+
+/** The category a new row starts with: Groceries, then whatever the row above has. @param {{ category: string }[]} rows */
+function nextCategory(rows) {
+  const last = rows[rows.length - 1];
+  return last && last.category ? last.category : FIRST_CATEGORY;
+}
+
+// ---- status
+
+/**
+ * What still has to be filled in before a receipt counts anywhere. Empty when finished.
+ * @param {{ total_cents: number | null, date: string, for: string, paid_by: string, checked_at: string, unreadable?: boolean }} r
+ * @returns {('total' | 'date' | 'for' | 'paid_by' | 'checked' | 'unreadable')[]}
+ */
+function missingParts(r) {
+  /** @type {('total' | 'date' | 'for' | 'paid_by' | 'checked' | 'unreadable')[]} */
+  const out = [];
+  if (r.total_cents === null) out.push('total');
+  if (!r.date) out.push('date');
+  if (!r.for) out.push('for');
+  if (!r.paid_by) out.push('paid_by');
+  if (!r.checked_at) out.push('checked');
+  if (r.unreadable) out.push('unreadable');
+  return out;
+}
+
+/**
+ * @param {Receipt} r
+ * @param {Item[]} items
+ * @returns {'Needs finishing' | 'Check prices' | 'Done'}
+ */
+function statusOf(r, items) {
+  if (missingParts(r).length) return 'Needs finishing';
+  return settle(r, items).not_matched === 0 ? 'Done' : 'Check prices';
+}
+
+// ---- the money rules (DATA.md section 3). Only meaningful when a receipt has a total.
+
+/**
+ * Splits a receipt into lines that add to its printed total, with each person's share of every line.
+ * @param {ReceiptInput} r
+ * @param {Item[]} items
+ */
+function settle(r, items) {
+  const T = r.total_cents || 0;
+  const X = r.extra_cents || 0;
+  const B = itemsSum(items);
+  let c = 0;
+  let prev = 0;
+  const lines = items.map((i) => {
+    c += i.amount_cents || 0;
+    const upTo = B > 0 ? Math.floor((c * X) / B) : 0; // rule 1: tax and tip by running total
+    const value = (i.amount_cents || 0) + upTo - prev;
+    prev = upTo;
+    return { item: /** @type {Item | null} */ (i), category: i.category, value, michael: 0, sarah: 0 };
+  });
+  const D = T - lines.reduce((n, l) => n + l.value, 0); // rule 2
+  if (D !== 0) lines.push({ item: null, category: NOT_MATCHED, value: D, michael: 0, sarah: 0 });
+
+  if (r.for === 'Michael') {
+    lines.forEach((l) => { l.michael = l.value; });
+  } else if (r.for === 'Split' && r.split_how === 'by_item') {
+    lines.forEach((l) => {
+      const who = l.item ? l.item.for : 'Both';
+      l.michael = who === 'Michael' ? l.value : who === 'Sarah' ? 0 : Math.ceil(l.value / 2);
+    });
+  } else if (r.for === 'Split') {
+    const typed = r.split_how === 'amount' && r.michael_cents !== null &&
+      r.michael_cents >= Math.min(0, T) && r.michael_cents <= Math.max(0, T);
+    const M = typed ? /** @type {number} */ (r.michael_cents) : Math.ceil(T / 2);
+    let run = 0;
+    let before = 0;
+    lines.forEach((l) => {
+      run += l.value;
+      const upTo = T === 0 ? 0 : Math.floor((run * M) / T);
+      l.michael = upTo - before;
+      before = upTo;
+    });
+  }
+  lines.forEach((l) => { l.michael += 0; l.sarah = l.value - l.michael; });
+  const michael = lines.reduce((n, l) => n + l.michael, 0);
+  const sarah = T - michael;
+  return {
+    lines,
+    not_matched: D,
+    michael,
+    sarah,
+    /** Plus: Michael owes Sarah. */
+    owed: r.paid_by === 'Sarah' ? michael : r.paid_by === 'Michael' ? -sarah : 0,
+  };
+}
+
+/** True when a settled receipt adds up (rule 6). It can only be false through a bug. @param {ReceiptInput} r @param {ReturnType<typeof settle>} s */
+function addsUp(r, s) {
+  const total = r.total_cents || 0;
+  return s.lines.reduce((n, l) => n + l.value, 0) === total &&
+    s.lines.every((l) => l.michael + l.sarah === l.value) &&
+    s.lines.reduce((n, l) => n + l.sarah, 0) === s.sarah &&
+    s.michael + s.sarah === total;
+}

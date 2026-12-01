@@ -1,0 +1,219 @@
+// In-memory stand-ins for the Google services the backend uses, and a loader that runs the real apps-script/*.js files
+// over them. Used by the tests and by "npm run dev" (dev/fake-backend.ts). Never part of the built page.
+// It checks our own code, not Google's behaviour: what only the real services can prove is listed in docs/SETUP.md.
+import { readFileSync, readdirSync } from 'node:fs';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import vm from 'node:vm';
+
+export type Cell = string | number | boolean | Date | { formula: string };
+
+/** What a real Sheet does with a typed value: a leading apostrophe means text, "=" a formula, and so on. */
+function asTyped(v: unknown, makeDate: (y: number, m: number, d: number) => Date): Cell {
+  if (v === null || v === undefined) return '';
+  if (typeof v !== 'string') return v as Cell;
+  if (v.startsWith("'")) return v.slice(1);
+  if (/^[=+]./.test(v) || /^-[^\d.]/.test(v)) return { formula: v };
+  const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(v);
+  if (day) return makeDate(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  if (/^(true|false)$/i.test(v)) return v.toLowerCase() === 'true';
+  return v;
+}
+
+type Hooks = { onWrite?: () => void };
+
+export function fakeSheet(name: string, log: string[], hooks: Hooks, makeDate = (y: number, m: number, d: number) => new Date(y, m, d)) {
+  const grid: Cell[][] = [];
+  let maxRows = 1000;
+  const filled = (v: Cell | undefined) => v !== '' && v !== undefined;
+  const lastRow = () => {
+    for (let r = grid.length - 1; r >= 0; r--) if ((grid[r] ?? []).some(filled)) return r + 1;
+    return 0;
+  };
+  const lastCol = () => Math.max(0, ...grid.map((row) => (row ?? []).reduce<number>((n, v, i) => (filled(v) ? i + 1 : n), 0)));
+  const range = (r: number, c: number, nr: number, nc: number) => {
+    if (r < 1 || c < 1 || nr < 1 || nc < 1 || r + nr - 1 > maxRows) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
+    const self = {
+      getValues: () => {
+        log.push('sheet.read ' + name);
+        return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
+          const v = grid[r - 1 + i]?.[c - 1 + j] ?? '';
+          return typeof v === 'object' && 'formula' in v ? '#FORMULA ' + v.formula : v;
+        }));
+      },
+      setValues: (vals: unknown[][]) => {
+        if (vals.length !== nr || vals.some((row) => row.length !== nc)) throw new Error('The number of rows or columns in the data does not match the range.');
+        log.push('sheet.write ' + name);
+        hooks.onWrite?.();
+        vals.forEach((row, i) => row.forEach((v, j) => {
+          const line = (grid[r - 1 + i] ??= []);
+          while (line.length < c - 1 + j) line.push('');
+          line[c - 1 + j] = asTyped(v, makeDate);
+        }));
+        return self;
+      },
+      setFontWeight: () => self, setBackground: () => self, setNumberFormat: () => self,
+    };
+    return self;
+  };
+  return {
+    name, grid,
+    getName: () => name,
+    getLastRow: lastRow,
+    getLastColumn: lastCol,
+    getMaxRows: () => maxRows,
+    setMaxRows: (n: number) => { maxRows = n; },
+    getRange: range,
+    setFrozenRows: () => undefined,
+    clear: () => { grid.length = 0; },
+    insertRowsAfter: (_after: number, n: number) => { maxRows += n; },
+    deleteRows: (first: number, n: number) => {
+      if (n >= maxRows - 1) throw new Error('It is not possible to delete all non-frozen rows.');
+      log.push('sheet.delete ' + name);
+      grid.splice(first - 1, n);
+      maxRows -= n;
+    },
+  };
+}
+
+export type FakeFile = { id: string; name: string; mimeType: string; parents: string[]; bytes: number[]; trashed: boolean };
+
+export function makeGoogle() {
+  const log: string[] = [];
+  const hooks: Hooks & { beforeCreate?: () => void; afterCreate?: () => void } = {};
+  const clock = { offset: 0, frozen: null as number | null };
+  const now = () => (clock.frozen ?? Date.now()) + clock.offset;
+  class FakeDate extends Date {
+    constructor(...args: unknown[]) {
+      super(...((args.length ? args : [now()]) as [number]));
+    }
+    static now() { return now(); }
+  }
+  const makeDate = (y: number, m: number, d: number) => new FakeDate(y, m, d);
+
+  const sheets = [fakeSheet('Sheet1', log, hooks, makeDate)];
+  const ss = {
+    getSheetByName: (n: string) => sheets.find((s) => s.name === n) ?? null,
+    insertSheet: (n: string) => { const s = fakeSheet(n, log, hooks, makeDate); sheets.push(s); return s; },
+    getSheets: () => sheets,
+    deleteSheet: (s: unknown) => { sheets.splice(sheets.indexOf(s as never), 1); },
+    getSpreadsheetTimeZone: () => 'America/New_York',
+    getUrl: () => 'https://docs.google.com/spreadsheets/d/FAKE/edit',
+  };
+
+  const props = new Map<string, string>();
+  const propReads: string[] = [];
+  const cache = new Map<string, { v: string; until: number }>();
+  const files: FakeFile[] = [];
+  const lock = { held: false };
+  const ui = { prompts: [] as string[], alerts: [] as string[], answers: [] as (string | null)[] };
+  const signed = (b: Uint8Array) => Array.from(b, (n) => (n > 127 ? n - 256 : n));
+  const raw = (bytes: number[]) => Buffer.from(bytes.map((n) => n & 255));
+
+  const ctx = vm.createContext({
+    Date: FakeDate,
+    console: { log: () => undefined, error: (m: unknown) => { log.push('console.error ' + String(m)); } },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      flush: () => undefined,
+      getUi: () => {
+        const menu = { addItem: () => menu, addToUi: () => undefined };
+        return {
+          Button: { OK: 'OK', CANCEL: 'CANCEL' }, ButtonSet: { OK_CANCEL: 'OK_CANCEL' },
+          createMenu: () => menu,
+          alert: (m: string) => { ui.alerts.push(m); },
+          prompt: (_title: string, text: string) => {
+            ui.prompts.push(text);
+            const a = ui.answers.shift() ?? null;
+            return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => a ?? '' };
+          },
+        };
+      },
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k: string) => { propReads.push(k); return props.get(k) ?? null; },
+        setProperty: (k: string, v: string) => {
+          if (v.length > 9000) throw new Error('Argument too large: value');
+          props.set(k, v);
+        },
+      }),
+    },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k: string) => { const e = cache.get(k); return e && e.until > now() ? e.v : null; },
+        put: (k: string, v: string, seconds: number) => { cache.set(k, { v, until: now() + seconds * 1000 }); },
+        remove: (k: string) => { cache.delete(k); },
+      }),
+    },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => { if (lock.held) return false; lock.held = true; return true; },
+        releaseLock: () => { lock.held = false; },
+      }),
+    },
+    Utilities: {
+      DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
+      computeDigest: (_a: string, s: string) => signed(createHash('sha256').update(s, 'utf8').digest()),
+      computeHmacSha256Signature: (v: number[], k: number[]) => signed(createHmac('sha256', raw(k)).update(raw(v)).digest()),
+      getUuid: () => randomUUID(),
+      newBlob: (d: string | number[]) => ({ getBytes: () => (typeof d === 'string' ? signed(Buffer.from(d, 'utf8')) : d) }),
+      base64Decode: (s: string) => signed(Buffer.from(s, 'base64')),
+      base64Encode: (b: number[]) => raw(b).toString('base64'),
+      formatDate: (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
+    },
+    Drive: {
+      Files: {
+        create: (meta: { name: string; mimeType: string; parents?: string[] }, blob: { getBytes: () => number[] } | null) => {
+          if (lock.held) throw new Error('Drive called while the lock is held');
+          log.push('drive.create');
+          hooks.beforeCreate?.();
+          const f = { id: 'file-' + (files.length + 1), name: meta.name, mimeType: meta.mimeType, parents: meta.parents ?? [], bytes: blob ? blob.getBytes() : [], trashed: false };
+          files.push(f);
+          hooks.afterCreate?.();
+          return { id: f.id, webViewLink: 'https://drive.google.com/file/d/' + f.id };
+        },
+        list: ({ q }: { q: string }) => {
+          if (lock.held) throw new Error('Drive called while the lock is held');
+          log.push('drive.list');
+          const name = /name = '([^']+)'/.exec(q)?.[1];
+          return { files: files.filter((f) => f.name === name && !f.trashed).map((f) => ({ id: f.id, webViewLink: 'https://drive.google.com/file/d/' + f.id })) };
+        },
+        update: (change: { trashed?: boolean }, id: string) => {
+          if (lock.held) throw new Error('Drive called while the lock is held');
+          log.push('drive.update');
+          const f = files.find((x) => x.id === id);
+          if (!f) throw new Error('File not found: ' + id);
+          if (change.trashed) f.trashed = true;
+        },
+      },
+    },
+    ScriptApp: { getOAuthToken: () => 'fake-oauth' },
+    UrlFetchApp: {
+      fetch: (url: string) => {
+        log.push('drive.media');
+        const f = files.find((x) => x.id === /files\/([^?]+)/.exec(url)?.[1]);
+        return { getResponseCode: () => (f ? 200 : 404), getContent: () => f?.bytes ?? [] };
+      },
+    },
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput: (text: string) => ({ text, setMimeType(mime: string) { return { text, mime }; } }),
+    },
+  });
+  const dir = new URL('../apps-script/', import.meta.url);
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.js')).sort()) vm.runInContext(readFileSync(new URL(f, dir), 'utf8'), ctx, { filename: f });
+
+  // The script's own functions, as the Sheet menu or the editor would run them.
+  const gas = ctx as unknown as Record<string, (...args: any[]) => any>;
+  const postText = (contents: string): string => gas.doPost({ postData: { contents, type: 'text/plain' } }).text;
+  const call = (session: string, action: string, payload: Record<string, unknown> = {}) => JSON.parse(postText(JSON.stringify({ session, action, payload })));
+  const tab = (n: string) => {
+    const s = ss.getSheetByName(n);
+    if (!s) throw new Error('No tab ' + n);
+    return s;
+  };
+  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, ui, postText, call };
+}
+
+export type FakeGoogle = ReturnType<typeof makeGoogle>;
