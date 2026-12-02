@@ -472,3 +472,46 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     items,
   };
 }
+
+// ---- choosing among the OCR passes of one photo
+
+/** What the rules made of one OCR pass: how sure they are overall, whether the total is too unsure to keep, the total. */
+export type Judged = { overall: number; unclear: boolean; reading: { total_cents: number | null } };
+export type Pass<L extends OcrLine = OcrLine> = Judged & { lines: L[] };
+
+const TOTAL_BLOCK = /sub|total|tota|ttl|tax|due|bal/i;
+
+/** Where the subtotal-to-total block is: from the first subtotal, tax or total line to the line that ends in the total. */
+function totalBlock(lines: readonly OcrLine[], total: number | null): [start: number, end: number] | null {
+  const start = lines.findIndex((l) => TOTAL_BLOCK.test(l.text));
+  if (start < 0 || total === null) return null;
+  const style = moneyStyleOf(lines.map((l) => l.text));
+  const end = lines.findIndex((l, i) => i >= start && amountAtEnd(l.text, style)?.cents === total);
+  return end < 0 ? null : [start, end];
+}
+
+/**
+ * Which reading of one photo to keep. The total matters most, so a surer-looking store or date never wins over it: a
+ * total that two or more passes read alike (and no other total as often) is kept. The store, date and items still come
+ * from the pass the rules are surest of overall, with the agreed pass's subtotal-to-total block in place of its own,
+ * when that reading keeps the agreed total; otherwise the agreed pass is kept whole. With no agreed total, the surest.
+ */
+export function chosenPass<L extends OcrLine>(passes: readonly Pass<L>[], judge: (lines: L[]) => Judged): Pass<L> {
+  const surest = (ps: readonly Pass<L>[]) => ps.reduce((b, p) => (p.overall > b.overall ? p : b));
+  const best = surest(passes);
+  const times = new Map<number, number>();
+  for (const p of passes) if (p.reading.total_cents !== null) times.set(p.reading.total_cents, (times.get(p.reading.total_cents) ?? 0) + 1);
+  const most = Math.max(0, ...times.values());
+  const tops = [...times].filter(([, n]) => n === most);
+  if (most < 2 || tops.length !== 1) return best;
+  const total = tops[0]![0];
+  const agreed = surest(passes.filter((p) => p.reading.total_cents === total));
+  if (agreed === best) return best;
+  const theirs = totalBlock(agreed.lines, total);
+  const start = best.lines.findIndex((l) => TOTAL_BLOCK.test(l.text));
+  if (!theirs || start < 0) return agreed;
+  const ours = totalBlock(best.lines, best.reading.total_cents) ?? [start, start - 1];
+  const lines = [...best.lines.slice(0, ours[0]), ...agreed.lines.slice(theirs[0], theirs[1] + 1), ...best.lines.slice(ours[1] + 1)];
+  const j = judge(lines);
+  return j.reading.total_cents === total ? { ...j, lines } : agreed;
+}

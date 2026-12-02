@@ -1,7 +1,7 @@
 // Reading on the phone, the rules part (src/phone-reading.ts), on recorded text. The OCR itself runs only in a browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { amountAtEnd, moneyStyleOf, qtyNote, readLines, readsLikeSubtotal, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
+import { amountAtEnd, chosenPass, moneyStyleOf, qtyNote, readLines, readsLikeSubtotal, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
 import { judged, UNCLEAR_BELOW } from '../src/confidence.ts';
 import { cleanReading, readingAddsUp } from '../src/shared/receipts.js';
 
@@ -253,4 +253,33 @@ test('rule 1: no total, or an unsure one, is too unclear to keep; a clear receip
   assert.equal(smudge.reading.total_cents, null);
   const faint = judged(L('CORNER MARKET\nEGGS 3.98\nT0TAL 3.98', 35), CATS, TODAY);
   assert.equal(faint.unclear, faint.reading.total_cents === null || faint.c.total < 50);
+});
+
+test('the pass kept: a total two passes read alike wins over a surer store or date, which stay from the surest pass', () => {
+  const judge = (l: OcrLine[]) => judged(l, CATS, TODAY);
+  const pass = (s: string, conf = 90) => { const lines = L(s, conf); return { lines, ...judge(lines) }; };
+  const top = 'COSTCO\nWHOLESALE\nMILK 3.00\nBREAD 5.00';
+  const sure = pass(top + '\nSUBTOTAL 8.00\nTAX 0.11\nTOTAL 88.11\n1/10/2026 18:11', 95);
+  const a = pass(top + '\nSUBTOTAL 8.00\nTAX 0.11\nTOTAL 8.11\n91/18/2826 18:11', 60);
+  const b = pass('C0STC0\nMILK 3.00\nTOTAL 8.11', 50);
+  assert.ok(sure.overall > a.overall && sure.overall > b.overall);
+  const kept = chosenPass([sure, a, b], judge);
+  assert.equal(kept.reading.total_cents, 811);
+  const r = readLines(kept.lines, CATS, TODAY);
+  assert.deepEqual([r.store, r.date, r.total_cents], ['Costco', '2026-01-10', 811]);
+  // no total read alike twice (or two totals as often): the surest pass, as before
+  assert.equal(chosenPass([sure, a], judge), sure);
+  assert.equal(chosenPass([sure, a, b, pass(top + '\nTOTAL 88.11', 40)], judge), sure);
+  // the surest pass agrees: it is kept as it is
+  assert.equal(chosenPass([sure, pass(top + '\nTOTAL 88.11', 40), a], judge), sure);
+});
+
+test('a mended date is never impossible or after today: no date then (the form starts from the day added, marked)', () => {
+  const dateOf = (t: string, today = TODAY) => readLines(L('SHOP\n' + t + '\nA 1.00\nTOTAL 1.00'), CATS, today).date;
+  assert.equal(dateOf('84/20/2826 12:18'), '2026-04-20');
+  assert.equal(dateOf('84/20/2826 12:18', '2026-04-18'), null);
+  assert.equal(dateOf('89/31/26 12:18'), null);
+  assert.equal(dateOf('82/38/2826 12:18'), null);
+  assert.equal(dateOf('82/29/2825 12:18'), null);
+  assert.equal(dateOf('09/89/2027 12:18'), null);
 });

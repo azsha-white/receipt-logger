@@ -3,7 +3,7 @@
 // They are fetched the first time a photo is read on a phone and then kept: the English data in the browser's own
 // storage, the rest in its cache. Part 2, the rules, is phone-reading.ts.
 import type { Worker as Tesseract } from 'tesseract.js';
-import type { OcrLine } from './phone-reading.ts';
+import { chosenPass, type Judged, type OcrLine, type Pass } from './phone-reading.ts';
 
 declare const __OCR__: { worker: string; core: string; coreSimd: string; lang: string };
 
@@ -136,7 +136,7 @@ async function prepared(photo: Blob, flatten: boolean): Promise<HTMLCanvasElemen
 /** A printed line and where it sits: y from the top of its photo, 0 to 1. */
 type Placed = OcrLine & { y: number };
 /** How sure a reading of these lines is, and whether its total is too unsure to keep. Given by the caller (the rules). */
-export type Judge = (lines: OcrLine[]) => { overall: number; unclear: boolean };
+export type Judge = (lines: OcrLine[]) => Judged;
 /** Only what a total line can hold, for the second look at the bottom of a receipt. */
 const TOTAL_CHARS = '0123456789.,$:-%/# ABCDEGHIKLMNOPRSTUVXYabcdeghiklmnoprstuvxy';
 
@@ -168,7 +168,8 @@ function cut(c: HTMLCanvasElement, top: number): HTMLCanvasElement {
  * The printed lines of the photos, in order, with how sure the OCR was of each and where each starts across the line.
  * Each photo is read as one column and as one block, with Sauvola thresholding, and the reading the rules are surer of
  * is kept. Only when its total is still unsure: read again with the paper flattened, then once more from the subtotal
- * down with only the characters a total line holds. On batch 1 this took about 3.4 s a photo on a laptop (median).
+ * down with only the characters a total line holds. Of all these passes, chosenPass keeps a total that two or more of
+ * them read alike over a surer-looking store or date. On batch 1 this took about 3.4 s a photo on a laptop (median).
  */
 export async function readPhotos(photos: Blob[], judge: Judge): Promise<{ lines: OcrLine[]; read: number }> {
   const w = await started();
@@ -179,10 +180,12 @@ export async function readPhotos(photos: Blob[], judge: Judge): Promise<{ lines:
       const canvas = await prepared(photo, false);
       if (!canvas) continue;
       const col = await recognize(w, canvas, modes[0]!, true);
-      let best: { lines: Placed[]; overall: number; unclear: boolean } = { lines: col, ...judge(col) };
+      let best: Pass<Placed> = { lines: col, ...judge(col) };
+      const passes = [best];
       const consider = (found: Placed[]) => {
-        const j = judge(found);
-        if (j.overall > best.overall) best = { lines: found, ...j };
+        const j = { lines: found, ...judge(found) };
+        passes.push(j);
+        if (j.overall > best.overall) best = j;
       };
       consider(await recognize(w, canvas, modes[1]!, true));
       if (best.unclear) {
@@ -204,7 +207,7 @@ export async function readPhotos(photos: Blob[], judge: Judge): Promise<{ lines:
         }
       }
       read++;
-      lines.push(...best.lines.map(({ text, conf, x }) => ({ text, conf, x })));
+      lines.push(...chosenPass(passes, judge).lines.map(({ text, conf, x }) => ({ text, conf, x })));
       canvas.width = canvas.height = 0;
     }
   } finally {
