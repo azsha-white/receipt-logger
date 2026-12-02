@@ -5,13 +5,20 @@ import { fromBase64, readyToSend, toBase64 } from './files.ts';
 import { draftOf, fillFromReading, isBlank, newDraft, readingOf, sameTyping, toSave, type Draft } from './draft.ts';
 import { DEFAULT_CATEGORIES, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
+import { byReceipt, type Open } from './report.ts';
 
 export const S: ListData & { loaded: boolean; problem: string } =
-  { receipts: [], items: [], photos: [], categories: [], loaded: false, problem: '' };
+  { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', loaded: false, problem: '' };
 
 export const newId = () => newUlid(Date.now(), () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32);
 export const receiptOf = (id: string): Receipt | undefined => S.receipts.find((r) => r.receipt_id === id);
 export const itemsOf = (id: string): SavedItem[] => S.items.filter((i) => i.receipt_id === id).sort((a, b) => a.line - b.line);
+let grouped: { from: SavedItem[]; by: Map<string, SavedItem[]> } | null = null;
+/** Items of every receipt at once, worked out again only when the items change. */
+export function itemsByReceipt(): Map<string, SavedItem[]> {
+  if (grouped?.from !== S.items) grouped = { from: S.items, by: byReceipt(S.items) };
+  return grouped.by;
+}
 export const categories = () => (S.categories.length ? S.categories : DEFAULT_CATEGORIES.map((c) => c[0]));
 
 const listeners = new Set<() => void>();
@@ -35,7 +42,10 @@ async function load() {
       before = changes;
       data = await call('list', {});
     } while (before !== changes);
-    Object.assign(S, { receipts: data.receipts, items: data.items, photos: data.photos, categories: data.categories, loaded: true, problem: '' });
+    Object.assign(S, {
+      receipts: data.receipts, items: data.items, photos: data.photos, paid_back: data.paid_back ?? [], categories: data.categories,
+      sheet_url: data.sheet_url ?? '', loaded: true, problem: '',
+    });
   } catch (err) {
     S.problem = err instanceof Error ? err.message : String(err);
   }
@@ -56,6 +66,7 @@ function forget(id: string) {
   S.receipts = S.receipts.filter((r) => r.receipt_id !== id);
   S.items = S.items.filter((i) => i.receipt_id !== id);
   S.photos = S.photos.filter((p) => p.receipt_id !== id);
+  S.paid_back = S.paid_back.filter((p) => p.receipt_id !== id);
 }
 
 // ---- photos
@@ -344,6 +355,36 @@ export async function deleteReceipt(id: string): Promise<void> {
   }
   announce();
 }
+
+// ---- paid back
+
+/**
+ * Mark every receipt shown as paid back, each with what it still owed. When the other phone was first (or changed a
+ * receipt), nothing is written: the list is fetched again and the error says so.
+ */
+export async function markPaidBack(open: Open[]): Promise<string> {
+  const batch_id = newId();
+  const sent = open.map((o) => ({ receipt_id: o.receipt.receipt_id, still_owed: o.open }));
+  try {
+    await call('paid_back.add', { batch_id, rows: sent });
+  } catch (err) {
+    if (err instanceof CallError && err.code === 'STALE') await refreshAfresh();
+    throw err;
+  }
+  changes++;
+  const day = today();
+  S.paid_back = [...S.paid_back, ...sent.map((r) => ({ batch_id, receipt_id: r.receipt_id, amount_cents: r.still_owed, date: day }))];
+  announce();
+  return batch_id;
+}
+
+export async function undoPaidBack(batchId: string): Promise<void> {
+  await call('paid_back.undo', { batch_id: batchId });
+  changes++;
+  S.paid_back = S.paid_back.filter((p) => p.batch_id !== batchId);
+  announce();
+}
+
 
 // ---- rows of the list
 

@@ -49,6 +49,13 @@ export function fakeBackend(): Plugin {
           res.end('{}');
         } else if (path === '/passcode') {
           res.end(JSON.stringify({ problem: google.gas.setPasscode_(body) }));
+        } else if (path === '/seed') {
+          // Many receipts at once for trying the page with a big household: a JSON list of receipt.save payloads.
+          const session = google.call('', 'sign_in', { passcode: DEV_PASSCODE, nonce: 'ab'.repeat(32) }).data.session;
+          const saves = JSON.parse(body) as Record<string, unknown>[];
+          const failed = saves.map((s) => google.call(session, 'receipt.save', s)).filter((r) => !r.ok).length;
+          google.call(session, 'sign_out');
+          res.end(JSON.stringify({ saved: saves.length - failed, failed }));
         } else if (path === '/state') {
           res.end(JSON.stringify({
             sheets: Object.fromEntries(google.sheets.map((s) => [s.name, s.grid])),

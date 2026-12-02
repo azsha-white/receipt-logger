@@ -204,6 +204,76 @@ function actionReceiptSave_(p) {
   });
 }
 
+/**
+ * What each finished receipt still adds to Who owes: { receipt_id: cents }. Needs finishing: not there (counted nowhere).
+ * Worked out in one pass over each tab, so a payback of many receipts stays quick.
+ */
+function stillOwedById_(t) {
+  var items = {};
+  t.items.rows.forEach(function (row) {
+    var it = itemFromRow(row);
+    if (it) (items[it.receipt_id] = items[it.receipt_id] || []).push(it);
+  });
+  var back = {};
+  var amount = HEADERS[TAB_PAID_BACK].indexOf('Amount');
+  t.paidBack.rows.forEach(function (row) {
+    var id = readText(row[1]);
+    if (id) back[id] = (back[id] || 0) + (readMoneyCell(row[amount]).cents || 0);
+  });
+  var out = {};
+  t.receipts.rows.forEach(function (row) {
+    var r = receiptFromRow(row, t.dayOf);
+    if (!r.receipt_id || Object.prototype.hasOwnProperty.call(out, r.receipt_id)) return;
+    var its = (items[r.receipt_id] || []).sort(function (a, b) { return a.line - b.line; });
+    if (its.some(function (it) { return it.unreadable; })) r.unreadable = true;
+    if (statusOf(r, its) === 'Needs finishing') return;
+    out[r.receipt_id] = settle(r, its).owed - (back[r.receipt_id] || 0);
+  });
+  return out;
+}
+
+/**
+ * paid_back.add { batch_id, rows: [{ receipt_id, still_owed }] }: one Paid back row per receipt, of what it still owed.
+ * Anything different from what the page showed (the other phone paid back first, or changed a receipt): STALE and
+ * nothing is written. The same batch sent again is done once.
+ */
+function actionPaidBackAdd_(p) {
+  var rows = p && Array.isArray(p.rows) ? p.rows : null;
+  var ok = rows && rows.length > 0 && rows.length <= 10000 && isUlid(p.batch_id) && rows.every(function (r) {
+    return r && isUlid(r.receipt_id) && typeof r.still_owed === 'number' && Math.floor(r.still_owed) === r.still_owed &&
+      r.still_owed !== 0 && Math.abs(r.still_owed) <= MAX_CENTS;
+  });
+  var seen = {};
+  if (ok) rows.forEach(function (r) { if (seen[r.receipt_id]) ok = false; seen[r.receipt_id] = true; });
+  if (!ok) fail_('BAD_REQUEST', 'This could not be marked as paid back. The page and the script may be different versions.');
+  return withLock_(function () {
+    var t = openTabs_();
+    if (rowsWhere_(t.paidBack, 'Batch ID', p.batch_id).length) return { added: rows.length };
+    var now = stillOwedById_(t);
+    var changed = rows.some(function (r) { return now[r.receipt_id] !== r.still_owed; });
+    if (changed) fail_('STALE', 'Who owes changed on the other phone, so nothing was marked. Here it is as it is now.');
+    var day = t.dayOf(new Date());
+    appendRows_(t.paidBack, rows.map(function (r) { return [textCell(p.batch_id), textCell(r.receipt_id), moneyCell(r.still_owed), textCell(day)]; }));
+    rows.forEach(function (r) { refreshReceipt_(t, r.receipt_id); });
+    SpreadsheetApp.flush();
+    return { added: rows.length };
+  });
+}
+
+/** paid_back.undo { batch_id }: takes that payback away again. Rows of a deleted receipt went with it. Already gone is fine. */
+function actionPaidBackUndo_(p) {
+  if (!p || !isUlid(p.batch_id)) fail_('BAD_REQUEST', 'This could not be undone. The page and the script may be different versions.');
+  return withLock_(function () {
+    var t = openTabs_();
+    var at = rowsWhere_(t.paidBack, 'Batch ID', p.batch_id);
+    var ids = at.map(function (i) { return readText(t.paidBack.rows[i][1]); });
+    deleteRows_(t.paidBack, at);
+    ids.forEach(function (id) { refreshReceipt_(t, id); });
+    SpreadsheetApp.flush();
+    return { removed: at.length };
+  });
+}
+
 /** receipt.delete { receipt_id }: the receipt, its items, paid-back rows and photos (Drive trash). Already gone is fine. */
 function actionReceiptDelete_(p) {
   if (!isUlid(p.receipt_id)) fail_('BAD_REQUEST', 'No such receipt.');

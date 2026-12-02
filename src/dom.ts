@@ -1,5 +1,7 @@
 // Small helpers for building the page. Everything a person typed goes in as text, never as HTML.
 
+import { longDate, shortDate } from './report.ts';
+
 type Props = Record<string, unknown>;
 type Kid = Node | string | null | false | undefined;
 
@@ -36,10 +38,11 @@ export function toast(text: string) {
   toastTimer = setTimeout(() => toastBox.classList.remove('on'), 4000);
 }
 
-const asDate = (day: string) => new Date(day + 'T12:00:00');
-export const shortDay = (day: string) =>
-  asDate(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(day.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) });
-export const longDay = (day: string) => asDate(day).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+// Written out by hand: the browser's date formatting is slow over thousands of rows.
+/** "Nov 3", or "Nov 3, 2025" in another year. */
+export const shortDay = (day: string) => shortDate(day, today());
+/** "November 3, 2026". */
+export const longDay = (day: string) => longDate(day);
 
 /** Today on this device, YYYY-MM-DD. */
 export function today(): string {

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { makeGoogle, type FakeGoogle } from '../dev/fake-google.ts';
-import { newUlid } from '../src/shared/receipts.js';
+import { newUlid, type Item } from '../src/shared/receipts.js';
+import { byReceipt, owing } from '../src/report.ts';
 
 const PASS = 'teapot lantern otter quilt';
 const NONCE = 'ab'.repeat(32);
@@ -49,7 +50,7 @@ test('1.1 before sign-in every request gets the same bytes, and nothing is read 
     JSON.stringify({ action: 'list', session: 'f'.repeat(64) }), JSON.stringify({ action: 'list', session: 7 }),
     '{"action":"who.knows"}', JSON.stringify({ action: 'constructor', session: 'f'.repeat(64) }),
     '{"action":"sign_in"}', '{"action":"sign_in","payload":{"passcode":5}}', '{"action":"sign_in","payload":{"passcode":"x"}}',
-    ...['photo.add', 'photo.get', 'photo.delete', 'receipt.save', 'receipt.delete', 'read', 'sign_out'].map((action) => JSON.stringify({ action, payload: {} })),
+    ...['photo.add', 'photo.get', 'photo.delete', 'receipt.save', 'receipt.delete', 'read', 'sign_out', 'paid_back.add', 'paid_back.undo'].map((action) => JSON.stringify({ action, payload: {} })),
   ];
   for (const b of bodies) assert.equal(g.postText(b), expected, b);
   assert.equal(g.gas.doPost(undefined).text, expected);
@@ -557,4 +558,142 @@ test('a cell the owner spoils in the Sheet makes the receipt Needs finishing, an
   g.call(g.session, 'photo.add', photo(String(s.receipt.receipt_id)));
   assert.equal(g.tab('Receipts').grid[1][3], 'about ten');
   assert.deepEqual(col(g, 'Receipts', 'Status'), ['Needs finishing']);
+});
+
+// ---- Who owes and Mark as paid back (PLAN 3.2 to 3.4)
+
+/** Who owes as the page works it out from the list. */
+function owes(g: FakeGoogle, session: string) {
+  const d = g.call(session, 'list').data;
+  return { ...owing(d.receipts, byReceipt(d.items as (Item & { receipt_id: string })[]), d.paid_back), paid_back: d.paid_back as { batch_id: string; receipt_id: string; amount_cents: number }[] };
+}
+/** Mark as paid back exactly as the page does: what it showed, as one batch. */
+function markBack(g: FakeGoogle, session: string, shown = owes(g, session), batch_id = id()) {
+  return { batch_id, r: g.call(session, 'paid_back.add', { batch_id, rows: shown.open.map((o) => ({ receipt_id: o.receipt.receipt_id, still_owed: o.open })) }) };
+}
+const finished = (over: Record<string, unknown>, items: unknown[] = []) => save(receipt({ extra_cents: 0, ...over }), items);
+
+test('3.2 the owed line is the receipts under it, whatever their dates; Mark as paid back clears it, Undo brings it back', () => {
+  const g = ready();
+  g.call(g.session, 'receipt.save', finished({ date: '2019-05-01', total_cents: 1001, for: 'Split', split_how: 'even', paid_by: 'Sarah' })); // M owes 501
+  g.call(g.session, 'receipt.save', finished({ total_cents: 300, for: 'Sarah', paid_by: 'Michael' })); // S owes 300
+  g.call(g.session, 'receipt.save', finished({ total_cents: 5000, for: 'Michael', paid_by: '' })); // nobody picked: no owed amount
+  g.call(g.session, 'receipt.save', finished({ total_cents: 700, for: 'Michael', paid_by: 'Michael' }));
+  let O = owes(g, g.session);
+  assert.deepEqual([O.michaelOwes, O.sarahOwes, O.net, O.open.length], [501, 300, 201, 2]);
+  const { batch_id, r } = markBack(g, g.session, O);
+  assert.deepEqual(r.data, { added: 2 });
+  assert.equal(data(g, 'Paid back').length, 2);
+  O = owes(g, g.session);
+  assert.deepEqual([O.net, O.open.length], [0, 0]);
+  // The Receipts tab shows it too.
+  const still = col(g, 'Receipts', 'Still owed').map(Number);
+  assert.ok(still.every((v) => v === 0), JSON.stringify(still));
+  // Sent twice (a retry after a lost answer): done once.
+  assert.deepEqual(g.call(g.session, 'paid_back.add', { batch_id, rows: [{ receipt_id: O.paid_back[0]!.receipt_id, still_owed: O.paid_back[0]!.amount_cents }] }).data, { added: 1 });
+  assert.equal(data(g, 'Paid back').length, 2);
+  // Undo: the batch goes, the line comes back.
+  assert.deepEqual(g.call(g.session, 'paid_back.undo', { batch_id }).data, { removed: 2 });
+  assert.equal(owes(g, g.session).net, 201);
+  assert.deepEqual(g.call(g.session, 'paid_back.undo', { batch_id }).data, { removed: 0 });
+});
+
+test('3.2 a receipt changed after it was paid back opens only the difference; paying that back adds a second row', () => {
+  const g = ready();
+  const s = finished({ total_cents: 1000, for: 'Split', split_how: 'even', paid_by: 'Sarah' });
+  g.call(g.session, 'receipt.save', s);
+  markBack(g, g.session);
+  g.call(g.session, 'receipt.save', save({ ...s.receipt, total_cents: 1400 }, [], s.revision));
+  let O = owes(g, g.session);
+  assert.deepEqual(O.open.map((o) => [o.owed, o.paid, o.open]), [[700, 500, 200]]);
+  markBack(g, g.session, O);
+  O = owes(g, g.session);
+  assert.equal(O.net, 0);
+  assert.deepEqual(O.paid_back.map((p) => p.amount_cents).sort(), [200, 500]);
+});
+
+test('3.3 deleting receipts: an unpaid one takes exactly its amount; a paid-back one leaves the line as it is', () => {
+  const g = ready();
+  const a = finished({ total_cents: 900, for: 'Michael', paid_by: 'Sarah' }); // M owes 900
+  const b = finished({ total_cents: 400, for: 'Sarah', paid_by: 'Michael' }); // S owes 400
+  const c = finished({ total_cents: 250, for: 'Michael', paid_by: 'Sarah' }); // M owes 250, paid back below
+  g.call(g.session, 'receipt.save', c);
+  markBack(g, g.session);
+  g.call(g.session, 'receipt.save', a);
+  g.call(g.session, 'receipt.save', b);
+  assert.equal(owes(g, g.session).net, 500);
+  g.call(g.session, 'receipt.delete', { receipt_id: c.receipt.receipt_id });
+  assert.equal(owes(g, g.session).net, 500, 'paid back already: no change');
+  assert.equal(data(g, 'Paid back').length, 0, 'its paid-back row went with it');
+  g.call(g.session, 'receipt.delete', { receipt_id: b.receipt.receipt_id });
+  assert.equal(owes(g, g.session).net, 900, 'unpaid: exactly its 400 left');
+});
+
+test('3.3 deleting an item of a paid-back by-item receipt opens only the difference', () => {
+  const g = ready();
+  const r = receipt({ extra_cents: 0, total_cents: 1000, for: 'Split', split_how: 'by_item', paid_by: 'Sarah' });
+  const s = save(r, [item('Shaver', 400, { for: 'Michael' }), item('Bread', 600, { for: 'Both' })]);
+  g.call(g.session, 'receipt.save', s);
+  assert.equal(owes(g, g.session).net, 700);
+  markBack(g, g.session);
+  // The shaver line is deleted; the printed total stays, so its 400 becomes the not-matched line, shared.
+  g.call(g.session, 'receipt.save', save(r, [item('Bread', 600, { for: 'Both' })], s.revision));
+  const O = owes(g, g.session);
+  assert.deepEqual(O.open.map((o) => [o.owed, o.paid, o.open]), [[500, 700, -200]]);
+  assert.equal(O.net, -200);
+});
+
+test('3.3 Undo of a batch whose receipt was deleted removes the rest and skips it', () => {
+  const g = ready();
+  const a = finished({ total_cents: 900, for: 'Michael', paid_by: 'Sarah' });
+  const b = finished({ total_cents: 400, for: 'Michael', paid_by: 'Sarah' });
+  g.call(g.session, 'receipt.save', a);
+  g.call(g.session, 'receipt.save', b);
+  const { batch_id } = markBack(g, g.session);
+  g.call(g.session, 'receipt.delete', { receipt_id: a.receipt.receipt_id });
+  assert.deepEqual(g.call(g.session, 'paid_back.undo', { batch_id }).data, { removed: 1 });
+  const O = owes(g, g.session);
+  assert.deepEqual([O.net, O.open.length], [400, 1]);
+});
+
+test('3.4 two devices tap Yes, paid back together: one wins, the other is told and nothing is counted twice', () => {
+  const g = ready();
+  const other = signIn(g);
+  g.call(g.session, 'receipt.save', finished({ total_cents: 900, for: 'Michael', paid_by: 'Sarah' }));
+  g.call(g.session, 'receipt.save', finished({ total_cents: 300, for: 'Sarah', paid_by: 'Michael' }));
+  const seenHere = owes(g, g.session);
+  const seenThere = owes(g, other);
+  assert.equal(markBack(g, g.session, seenHere).r.ok, true);
+  const late = markBack(g, other, seenThere).r;
+  assert.equal(late.error.code, 'STALE');
+  assert.match(late.error.message, /other phone/);
+  assert.equal(data(g, 'Paid back').length, 2);
+  assert.equal(owes(g, other).net, 0);
+});
+
+test('3.4 a receipt changed on the other phone after this one showed Who owes: STALE, nothing written', () => {
+  const g = ready();
+  const s = finished({ total_cents: 900, for: 'Michael', paid_by: 'Sarah' });
+  g.call(g.session, 'receipt.save', s);
+  const shown = owes(g, g.session);
+  g.call(g.session, 'receipt.save', save({ ...s.receipt, total_cents: 950 }, [], s.revision));
+  assert.equal(markBack(g, g.session, shown).r.error.code, 'STALE');
+  assert.equal(data(g, 'Paid back').length, 0);
+  assert.equal(markBack(g, g.session).r.ok, true);
+});
+
+test('paid_back.add refuses anything odd and writes nothing', () => {
+  const g = ready();
+  const s = finished({ total_cents: 900, for: 'Michael', paid_by: 'Sarah' });
+  g.call(g.session, 'receipt.save', s);
+  const rid = s.receipt.receipt_id;
+  for (const payload of [
+    {}, { batch_id: id(), rows: [] }, { batch_id: 'x', rows: [{ receipt_id: rid, still_owed: 900 }] },
+    { batch_id: id(), rows: [{ receipt_id: rid, still_owed: 0 }] }, { batch_id: id(), rows: [{ receipt_id: rid, still_owed: 9.5 }] },
+    { batch_id: id(), rows: [{ receipt_id: rid, still_owed: '900' }] }, { batch_id: id(), rows: [{ receipt_id: 'nope', still_owed: 900 }] },
+    { batch_id: id(), rows: [{ receipt_id: rid, still_owed: 900 }, { receipt_id: rid, still_owed: 900 }] },
+  ]) assert.equal(g.call(g.session, 'paid_back.add', payload as Record<string, unknown>).error.code, 'BAD_REQUEST', JSON.stringify(payload));
+  assert.equal(g.call(g.session, 'paid_back.add', { batch_id: id(), rows: [{ receipt_id: id(), still_owed: 900 }] }).error.code, 'STALE', 'no such receipt');
+  assert.equal(g.call(g.session, 'paid_back.undo', { batch_id: 'x' }).error.code, 'BAD_REQUEST');
+  assert.equal(data(g, 'Paid back').length, 0);
 });

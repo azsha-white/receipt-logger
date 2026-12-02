@@ -4,6 +4,31 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-01 — One-page app, slice 3: reports, Who owes, find (branch `one-page`, not released)
+
+The home page is mockup B: Michael | Sarah | Combined | Who owes, the date choices with the exact dates, one total, the grid with categories beside it (a Receipts | Categories switch on a phone), and Who owes as b.html has it (two owes columns, totals, net line, Mark as paid back with a question and Undo). Owner decisions the same day: Who owes stays as designed; no Change passcode button on the page (the Sheet menu is enough); SETUP Part 4 says the owner types the passcode alone, signed in to their own account.
+
+**State now**
+- Observed: 108 node tests pass (`test/report.test.ts` is new; backend tests for paid_back.add and paid_back.undo). `tsc --noEmit` is clean. A headless Chromium drive on the fake backend passes 114 of 114 checks at 390 and 1280 wide, including 2,000 receipts / 16,000 items: the page opens to a 12-month list in about 0.5 s.
+- Not run: `npm run build` (the memory gate said no), so neither the dist search for the fake backend nor the Update-bar check on a built page was done this slice. The slice 2 drive was not run again on the new home page.
+- Release 0.2.0 waits for the Auditor and the owner.
+
+**Shape**
+- `src/report.ts`: pure date ranges, report, owing, batches and find, tested on their own. `src/screens.ts` draws the home page from it.
+- Script: `paid_back.add` (one batch; every row must equal what the Sheet says is still owed, or STALE and nothing is written; the same batch again is done once) and `paid_back.undo` (removes the batch; rows of deleted receipts are already gone).
+- `npm run dev` has `POST /__fake/seed` (a JSON list of receipt.save payloads) for trying a big household.
+
+**Gotchas**
+- "Last month" on Mar 31 starts Mar 1 (Feb has no 31st), on Mar 28, 2028 it starts Feb 29. "Last year" is the previous January to December.
+- A receipt with no Who paid is Needs finishing (DATA), so it is in no report either, not only in no Who owes amount. Flagged to the owner: say if it should count in reports.
+- The view (who, dates) is kept on the device in localStorage; search and filters are not.
+- Dates in the grid are written by hand (`shortDate`): toLocaleDateString was slow over thousands of rows.
+
+**Reach**
+Branch only. `main` and the live page are unchanged.
+
+---
+
 # 2026-12-01 — One-page app, slice 2: read and split (branch `one-page`, not released)
 
 Photos are read through the script (Haiku, one Sonnet retry when the prices do not add up), and each receipt says whose it is, who paid and who owes. Owner decision the same day: Who paid is a dropdown; a split starts with nobody chosen, never filled in from earlier receipts, and saves anyway with "Who paid?" in the list and no Who owes amount.

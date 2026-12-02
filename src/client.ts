@@ -3,6 +3,7 @@
 import { APPS_SCRIPT_URL } from './config.ts';
 import { isScriptUrl, post, type ApiError } from './api.ts';
 import type { Item, PhotoEntry, Receipt, ReceiptInput } from './shared/receipts.js';
+import type { PaidBackRow } from './report.ts';
 
 const SESSION_KEY = 'receipt-logger.session';
 // In "npm run dev" the script is the real code over fakes (dev/fake-backend.ts). The build drops that branch.
@@ -12,7 +13,7 @@ const URL_ = import.meta.env.DEV ? `${import.meta.env.BASE_URL}__fake${location.
 export const isSetUp = import.meta.env.DEV || isScriptUrl(APPS_SCRIPT_URL);
 
 export type SavedItem = Item & { receipt_id: string };
-export type ListData = { receipts: Receipt[]; items: SavedItem[]; photos: PhotoEntry[]; categories: string[] };
+export type ListData = { receipts: Receipt[]; items: SavedItem[]; photos: PhotoEntry[]; paid_back: PaidBackRow[]; categories: string[]; sheet_url: string };
 type Actions = {
   'sign_in': [{ passcode: string; nonce: string }, { session: string }];
   'list': [Record<string, never>, ListData];
@@ -22,6 +23,8 @@ type Actions = {
   'receipt.save': [{ receipt: ReceiptInput; items: Item[]; based_on: string; revision: string }, { receipt: Receipt; items: SavedItem[] }];
   'receipt.delete': [{ receipt_id: string }, { deleted: boolean }];
   'read': [{ receipt_id: string }, { receipt: Receipt; items: SavedItem[]; written: boolean; photos_sent: number; photos_left: number }];
+  'paid_back.add': [{ batch_id: string; rows: { receipt_id: string; still_owed: number }[] }, { added: number }];
+  'paid_back.undo': [{ batch_id: string }, { removed: number }];
 };
 
 /** A call that did not work. `message` is plain words that can be shown. */

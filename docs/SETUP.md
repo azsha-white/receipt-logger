@@ -38,9 +38,11 @@ If it says **"Setup stopped and changed nothing"**, a tab holds rows it does not
 
 ## Part 4. Set the household passcode (2 minutes)
 
+Do this part yourself, on your own computer, signed in to your own Google account (the one that owns the Sheet). Type the passcode yourself. Nobody else sees it, including anyone helping you set up: if someone is helping, they step away for these two minutes, and you never send it to them or paste it into a chat.
+
 1. Go back to the Sheet and reload it. After a few seconds a menu named **Receipt Logger** appears on the right of the menu bar.
 2. Click **Receipt Logger → Set passcode**. Type a passcode of at least 12 characters. Four random words work well, and the box suggests some.
-3. Tell it to the other person in person, not in a message. It is not stored anywhere it could be read: if you forget it, set a new one.
+3. Tell it to the other person in person, not in a message. It is not stored anywhere it could be read: if you forget it, set a new one the same way.
 
 Setting a new passcode signs every phone and computer out. Do that if a phone is lost.
 

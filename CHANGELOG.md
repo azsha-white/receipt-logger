@@ -26,6 +26,18 @@ need the owner to redo setup.
   Who paid? in the list until then. The form and the receipt say who owes whom for it.
 - A receipt with the same store, date and total as another one is pointed out, with a way to throw it away.
 - A receipt now shows Not matched and its totals by category whenever its items do not add up to its total.
+- Reports on the home page: Michael, Sarah, Combined or Who owes, for last week, 2 weeks, last month, 2, 3 or 12
+  months, last year, or dates you pick, with the exact dates shown. One total, then categories; tap a category to see
+  its items. Combined shows both parts. A receipt that needs finishing counts in no report and no Who owes until it is
+  finished.
+- The list is a grid: date, store, whose, both parts on a wide screen, and totals at the foot. Find a place or a date
+  looks through every receipt, not just the dates chosen; Sort or filter picks whose, a category and the order.
+- Who owes: who owes whom, the receipts behind it with both columns and their totals, and **Mark as paid back**,
+  which asks first and can be undone. A receipt changed after it was paid back opens only the difference. When two
+  phones mark it at once, one is told the other phone did it first; nothing is counted twice. Deleting a receipt says
+  what it does to Who owes.
+- **Open our Google Sheet** at the foot of the page once you are in. It needs a Google account the Sheet is shared
+  with; everything is also on the page.
 
 ## v0.1.0 — 2026-10-11
 

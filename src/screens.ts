@@ -1,16 +1,20 @@
 // The screens: the list underneath, and what opens on top of it (add, form, receipt, saved).
-import { button, h, longDay, placeToast, shortDay, title, toast } from './dom.ts';
+import { button, h, longDay, placeToast, shortDay, title, toast, today } from './dom.ts';
 import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
   addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
-  photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, rows, S, saveDraft, untouched, type Row, type ShownPhoto,
+  itemsByReceipt, markPaidBack, photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, rows, S, saveDraft, undoPaidBack, untouched,
+  type Row, type ShownPhoto,
 } from './state.ts';
+import {
+  batches, counted, finder, isPreset, netText, owing, partOf, range, rangeText, report, WHEN, type Counted, type Person, type Preset, type Report,
+} from './report.ts';
 import {
   asDollars, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, offeredTotal, readingOf,
   stillMissing, type Draft, type DraftItem,
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
-import { categoryTotals, findDuplicate, formatMoney, MAX_READ_PHOTOS, NOT_MATCHED, settle, statusOf, type Receipt } from './shared/receipts.js';
+import { categoryTotals, findDuplicate, formatMoney, isDay, MAX_READ_PHOTOS, NOT_MATCHED, owedOf, settle, statusOf, type Receipt } from './shared/receipts.js';
 
 const app = document.getElementById('app')!;
 const sheet = document.getElementById('sheet') as HTMLDialogElement;
@@ -62,6 +66,7 @@ function show() {
     closeSheet();
     app.replaceChildren(lockScreen());
     drawnHome = '';
+    drawFoot();
     return;
   }
   drawHome();
@@ -165,28 +170,245 @@ function notSaved(photos: readonly ShownPhoto[]): string {
 }
 
 let drawnHome = '';
+
+// What the home page shows. Kept on this device so a reload opens the same view.
+type Show = Person | 'Owes';
+const VIEW_KEY = 'receipt-logger.view';
+const view = { show: 'Both' as Show, preset: 'm3' as Preset, from: '', to: '', pane: 'r' as 'r' | 'c', cat: '', q: '', filters: false, who: '', fcat: '', order: 'new', ask: false, busy: false, problem: '' };
+try {
+  const kept = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') as Partial<typeof view>;
+  if (kept.show && ['Michael', 'Sarah', 'Both', 'Owes'].includes(kept.show)) view.show = kept.show;
+  if (kept.preset && isPreset(kept.preset)) view.preset = kept.preset;
+  if (typeof kept.from === 'string' && isDay(kept.from)) view.from = kept.from;
+  if (typeof kept.to === 'string' && isDay(kept.to)) view.to = kept.to;
+} catch { /* nothing kept */ }
+function setView(change: Partial<typeof view>) {
+  Object.assign(view, change);
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ show: view.show, preset: view.preset, from: view.from, to: view.to })); } catch { /* this visit only */ }
+  drawHome();
+}
+
+const NAME = { Michael: 'Michael', Sarah: 'Sarah', Split: 'Split' } as const;
+const whoChip = (r: Receipt) => (r.for ? h('span', { class: 'who w' + r.for[0] }, NAME[r.for]) : null);
+const dateOf = (d: string) => (d ? shortDay(d) : 'No date');
+
 function drawHome() {
   const all = rows();
-  const now = JSON.stringify([all.map((r) => [r, pricesOff(r), isReading(r.id)]), S.loaded, S.problem]);
+  const now = JSON.stringify([all.map((r) => [r, isReading(r.id)]), S.paid_back, S.loaded, S.problem, S.sheet_url, view, today()]);
   if (now === drawnHome) return; // the same list: leave the focus where it is
   drawnHome = now;
-  // What needs finishing comes first, then the newest.
-  const key = (r: Row) => (needsFinishing(r) ? '1' : '0') + (needsFinishing(r) ? '' : r.receipt!.date) + (r.receipt?.added_at ?? '9') + r.id;
-  all.sort((a, b) => (key(a) < key(b) ? 1 : -1));
+  drawFoot();
+  const unfinished = all.filter(needsFinishing);
+  unfinished.sort((a, b) => ((a.receipt?.added_at ?? '9') + a.id < (b.receipt?.added_at ?? '9') + b.id ? 1 : -1));
   const unsaved = notSaved(all.flatMap((r) => r.photos).filter((p) => p.state === 'failed' || p.state === 'too big'));
-
-  const grid = h('table', { class: 'grid' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Store'), h('th', { class: 'n' }, 'Total'))),
-    h('tbody', {}, ...all.map(rowOf)));
+  const byId = new Map(all.map((r) => [r.id, r]));
+  const list = counted(S.receipts, itemsByReceipt());
+  const dates = range(view.preset, today(), view.from, view.to);
+  const owes = view.show === 'Owes';
+  const R = report(list, view.show === 'Owes' ? 'Both' : view.show, dates);
+  const michael = owes || view.show === 'Both' ? report(list, 'Michael', dates).total : 0;
   const nothing = !S.loaded && !S.problem ? 'Getting your receipts…' : S.loaded && !all.length ? 'Nothing here yet. Add your first receipt.' : '';
 
+  const switcher = h('div', { class: 'seg four', role: 'group', 'aria-label': 'What to show' },
+    ...([['Michael', 'Michael'], ['Sarah', 'Sarah'], ['Both', 'Combined'], ['Owes', 'Who owes']] as const).map(([v, t]) =>
+      button(t, '', () => setView({ show: v, ask: false, problem: '', cat: '' }), { 'aria-pressed': String(view.show === v) })));
+  const preset = h('select', { id: 'rpreset', onchange: () => setView({ preset: preset.value as Preset, cat: '' }) },
+    ...WHEN.map(([v, t]) => h('option', { value: v, selected: v === view.preset }, t)));
+  const day = (id: string, label: string, key: 'from' | 'to', value: string) => {
+    const box = h('input', { type: 'date', id, value, onchange: () => { if (isDay(box.value)) setView({ [key]: box.value, cat: '' }); } });
+    return h('label', {}, label, box);
+  };
+  const when = h('div', { class: 'when' },
+    h('label', {}, h('span', { class: 'sr' }, 'Dates'), preset),
+    view.preset === 'pick' ? h('div', { class: 'months' }, day('rfrom', 'From', 'from', view.from || dates[0]), day('rto', 'To', 'to', view.to || dates[1])) : null,
+    h('p', { class: 'quiet dates' }, rangeText(dates)));
+
+  const top = h('header', { class: 'top' },
+    h('div', { class: 'ctl' }, switcher, when),
+    h('div', { class: 'sumline' },
+      h('div', {}, title(owes ? 'Who owes' : formatMoney(R.total)),
+        owes ? null : h('p', { class: 'quiet' }, view.show === 'Both' ? 'Both of you together' : view.show + '’s part')),
+      button('Add a receipt', 'main addbtn', () => go('add'))),
+    view.show === 'Both' && R.total ? h('div', { class: 'meter', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(0, Math.min(100, Math.round((michael * 100) / R.total)))}%` })) : null,
+    view.show === 'Both' && R.total ? h('p', { class: 'ends' }, h('span', {}, 'Michael ', h('b', {}, formatMoney(michael))), h('span', {}, 'Sarah ', h('b', {}, formatMoney(R.total - michael)))) : null);
+
+  const notDone = unfinished.length ? h('section', { class: 'unf' }, h('h2', {}, 'Not finished yet'),
+    h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Store'), h('th', { class: 'n' }, 'Total'))),
+      h('tbody', {}, ...unfinished.map(rowOf)))) : null;
+
+  let body: HTMLElement;
+  if (owes) {
+    body = h('section', { class: 'only' }, owePanel());
+  } else {
+    const gridBox = h('div', {});
+    const fill = () => gridBox.replaceChildren(...gridOf(list, dates, byId));
+    fill();
+    const search = h('input', { type: 'search', id: 'fq', autocomplete: 'off', placeholder: 'Find a place or a date', value: view.q,
+      oninput: () => { view.q = search.value; fill(); } });
+    const pick = (label: string, id: string, key: 'who' | 'fcat' | 'order', options: [string, string][]) => {
+      const sel = h('select', { id, onchange: () => setView({ [key]: sel.value }) }, ...options.map(([v, t]) => h('option', { value: v, selected: v === view[key] }, t)));
+      return h('label', {}, label, sel);
+    };
+    const finder = h('div', { class: 'finder' },
+      h('label', { class: 'search' }, h('span', { class: 'sr' }, 'Find a place or a date'), search),
+      button(view.filters ? 'Close' : 'Sort or filter', 'link', () => setView({ filters: !view.filters })),
+      view.filters ? h('div', { class: 'findbox' },
+        pick('Whose', 'fw', 'who', [['', 'Anyone'], ['Michael', 'Michael'], ['Sarah', 'Sarah'], ['Split', 'Split']]),
+        pick('Category', 'fc', 'fcat', [['', 'Any'], ...categories().map((c): [string, string] => [c, c])]),
+        pick('Order', 'fs', 'order', [['new', 'Newest first'], ['old', 'Oldest first'], ['big', 'Largest first'], ['store', 'Store name'], ['who', 'Whose']]),
+        button('Clear', 'link', () => setView({ q: '', who: '', fcat: '', order: 'new' }))) : null);
+    const panes = h('div', { class: 'pickview' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' },
+      ...([['r', 'Receipts'], ['c', 'Categories']] as const).map(([v, t]) => button(t, '', () => setView({ pane: v }), { 'aria-pressed': String(view.pane === v) }))));
+    body = h('div', {}, panes, h('div', { class: 'cols v' + view.pane },
+      h('section', { class: 'rec' }, h('h2', { class: 'sr' }, 'Receipts'), finder, gridBox, nothing ? h('p', { class: 'quiet' }, nothing) : null),
+      h('aside', {}, h('h2', {}, 'Categories'), R.categories.length ? h('p', { class: 'quiet' }, 'Tap one to see what was in it. Tax and tip are included.') : h('p', { class: 'quiet' }, 'Nothing in these dates.'),
+        catList(R))));
+  }
+
+  // The search box keeps its focus and place when the list arrives again.
+  const typing = document.activeElement?.id === 'fq' ? (document.activeElement as HTMLInputElement).selectionStart : null;
   app.replaceChildren(h('main', {},
-    h('header', { class: 'top' }, h('div', { class: 'sumline' }, title('Our receipts'), button('Add a receipt', 'main addbtn', () => go('add')))),
+    top,
     h('div', { role: 'status' },
       unsaved ? h('p', { class: 'warn' }, unsaved + '. Keep this page open until it is done.') : null,
       S.problem ? h('p', { class: 'warn' }, S.problem + ' ', button('Try again', 'link', () => { queue.kick(); void refresh(); })) : null),
-    h('section', { class: 'rec' }, h('h2', { class: 'sr' }, 'Receipts'), all.length ? grid : null, nothing ? h('p', { class: 'quiet' }, nothing) : null),
+    notDone, body,
     h('div', { class: 'bar' }, button('Add a receipt', 'main', () => go('add')))));
+  if (typing !== null) {
+    const box = document.getElementById('fq') as HTMLInputElement | null;
+    box?.focus({ preventScroll: true });
+    box?.setSelectionRange(typing, typing);
+  }
+}
+
+/** The grid: the receipts in the dates (every receipt while searching), with the person's part. */
+function gridOf(list: Counted[], [a, b]: [string, string], byId: Map<string, Row>): HTMLElement[] {
+  const p = view.show === 'Owes' ? 'Both' : view.show;
+  const searching = view.q.trim() !== '';
+  const hit = finder(view.q);
+  const shown = list.filter((c) =>
+    (searching ? hit(c.receipt) : c.receipt.date >= a && c.receipt.date <= b) &&
+    (p === 'Both' || partOf(c, p) !== 0) &&
+    (!view.who || c.receipt.for === view.who) &&
+    (!view.fcat || c.s.lines.some((l) => l.category === view.fcat)));
+  const order: Record<string, (x: Counted, y: Counted) => number> = {
+    old: (x, y) => (x.receipt.date < y.receipt.date ? -1 : x.receipt.date > y.receipt.date ? 1 : 0),
+    big: (x, y) => partOf(y, p) - partOf(x, p),
+    store: (x, y) => x.receipt.store.localeCompare(y.receipt.store),
+    who: (x, y) => 'MSS'.indexOf(x.receipt.for[0] ?? '') - 'MSS'.indexOf(y.receipt.for[0] ?? '') || (x.receipt.date < y.receipt.date ? 1 : -1),
+  };
+  if (order[view.order]) shown.sort(order[view.order]);
+  const both = p === 'Both';
+  const sum = (who: Person) => shown.reduce((n, c) => n + partOf(c, who), 0);
+  const table = h('table', { class: 'grid' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Store'), h('th', {}, 'Whose'),
+      both ? h('th', { class: 'n wide' }, 'Michael') : null, both ? h('th', { class: 'n wide' }, 'Sarah') : null,
+      h('th', { class: 'n' }, both ? 'Total' : p))),
+    h('tbody', {}, ...shown.map((c) => gridRow(c, p, byId.get(c.receipt.receipt_id)))),
+    h('tfoot', {}, h('tr', {}, h('td', { colspan: '2' }, count(shown.length, 'receipt')), h('td', {}),
+      both ? h('td', { class: 'n wide' }, formatMoney(sum('Michael'))) : null, both ? h('td', { class: 'n wide' }, formatMoney(sum('Sarah'))) : null,
+      h('td', { class: 'n' }, formatMoney(sum(p))))));
+  return [
+    ...(searching ? [h('p', { class: 'quiet', role: 'status' }, 'Looking through every receipt, not just these dates.')] : []),
+    ...(shown.length || S.loaded ? [table] : []),
+    ...(!shown.length && S.loaded ? [h('p', { class: 'quiet' }, searching ? 'No receipt has that place or date.' : 'No receipts in these dates.')] : []),
+  ];
+}
+
+function gridRow(c: Counted, p: Person, row: Row | undefined): HTMLElement {
+  const r = c.receipt;
+  const off = c.s.not_matched !== 0;
+  const open = () => go(row?.draft || off ? 'form' : 'receipt', r.receipt_id);
+  const notes = [row ? notSaved(row.photos) : '', isReading(r.receipt_id) ? 'Reading it…' : '', row?.draft ? 'Typing not saved yet' : ''].filter(Boolean).join('. ');
+  return h('tr', { class: 'row', onclick: open },
+    h('td', {}, dateOf(r.date)),
+    h('td', {},
+      h('button', { type: 'button', class: 'rowbtn', onclick: (e: Event) => { e.stopPropagation(); open(); } },
+        r.store || 'No store name', off ? h('span', { class: 'chip' }, 'Check prices') : null),
+      notes ? h('small', {}, notes) : null),
+    h('td', {}, whoChip(r)),
+    p === 'Both' ? h('td', { class: 'n wide' }, c.s.michael ? formatMoney(c.s.michael) : '') : null,
+    p === 'Both' ? h('td', { class: 'n wide' }, c.s.sarah ? formatMoney(c.s.sarah) : '') : null,
+    h('td', { class: 'n' }, formatMoney(partOf(c, p))));
+}
+
+/** Categories, biggest first; tap one to see the items in it. */
+function catList(R: Report): HTMLElement {
+  return h('ul', { class: 'drill' }, ...R.categories.map((cat) => {
+    const on = view.cat === cat.name;
+    return h('li', {},
+      h('button', { type: 'button', class: 'catrow', 'aria-expanded': String(on), onclick: () => setView({ cat: on ? '' : cat.name }) },
+        h('span', {}, cat.name), h('span', { class: 'n' }, formatMoney(cat.cents))),
+      on ? h('ul', {}, ...cat.lines.map((l) => h('li', {},
+        h('button', { type: 'button', onclick: () => go('receipt', l.receipt.receipt_id) },
+          h('span', {}, l.name, h('small', {}, dateOf(l.receipt.date) + ', ' + (l.receipt.store || 'No store name'))),
+          h('span', { class: 'n' }, formatMoney(l.cents)))))) : null);
+  }));
+}
+
+/** Who owes: the net line, the receipts behind it, Mark as paid back, and what was paid back before. */
+function owePanel(): HTMLElement {
+  const O = owing(S.receipts, itemsByReceipt(), S.paid_back);
+  const net = O.net;
+  const done = batches(S.paid_back);
+  const mark = async () => {
+    setView({ busy: true, problem: '' });
+    try {
+      await markPaidBack(O.open);
+      setView({ ask: false, busy: false });
+      toast('Marked as paid back');
+    } catch (err) {
+      setView({ ask: false, busy: false, problem: words(err) });
+    }
+  };
+  const undo = async (batchId: string) => {
+    setView({ busy: true, problem: '' });
+    try {
+      await undoPaidBack(batchId);
+      setView({ busy: false });
+      toast('Paid back is undone');
+    } catch (err) {
+      setView({ busy: false, problem: words(err) });
+    }
+  };
+  const panel = h('div', { class: 'owepanel' },
+    h('h2', { class: 'owhead' }, netText(net)),
+    net ? h('p', { class: 'big' }, formatMoney(Math.abs(net))) : null,
+    h('p', { class: 'quiet' }, 'This counts every receipt not paid back yet, whatever the dates above.'),
+    view.problem ? h('p', { class: 'warn', role: 'alert' }, view.problem) : null,
+    O.open.length ? (view.ask
+      ? h('div', { class: 'confirm', role: 'alert' },
+        h('p', {}, net ? `Has ${net > 0 ? 'Michael' : 'Sarah'} paid back ${formatMoney(Math.abs(net))}?` : 'Clear these receipts?'),
+        button(view.busy ? 'One moment…' : 'Yes, paid back', 'main', () => { if (!view.busy) void mark(); }),
+        button('Not yet', 'second', () => setView({ ask: false })))
+      : button('Mark as paid back', 'second', () => setView({ ask: true, problem: '' }))) : null,
+    O.open.length ? h('table', { class: 'state owe' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Receipt'), h('th', { class: 'n' }, 'Michael owes'), h('th', { class: 'n' }, 'Sarah owes'))),
+      h('tbody', {}, ...O.open.map((o) => {
+        const r = o.receipt;
+        const why = r.for === 'Split' ? ', split' : r.for !== r.paid_by ? ', for ' + r.for : '';
+        const openIt = () => go('receipt', r.receipt_id);
+        return h('tr', { class: 'row', onclick: openIt },
+          h('td', {}, h('button', { type: 'button', class: 'rowbtn', onclick: (e: Event) => { e.stopPropagation(); openIt(); } }, r.store || 'No store name'),
+            h('small', { class: 'blk' }, `${dateOf(r.date)}, ${r.paid_by} paid ${formatMoney(r.total_cents ?? 0)}${why}${o.paid ? ', changed after paid back' : ''}`)),
+          h('td', { class: 'n' }, o.open > 0 ? formatMoney(o.open) : ''),
+          h('td', { class: 'n' }, o.open < 0 ? formatMoney(-o.open) : ''));
+      })),
+      h('tfoot', {},
+        h('tr', {}, h('td', {}, 'Total'), h('td', { class: 'n' }, formatMoney(O.michaelOwes)), h('td', { class: 'n' }, formatMoney(O.sarahOwes))),
+        h('tr', {}, h('td', { colspan: '2' }, netText(net)), h('td', { class: 'n' }, formatMoney(Math.abs(net)))))) : null,
+    ...done.map((b, i) => h('p', { class: 'quiet backline' }, `Paid back ${dateOf(b.date)}: ${formatMoney(Math.abs(b.net))}`,
+      i === done.length - 1 ? button('Undo', 'link', () => { if (!view.busy) void undo(b.batch_id); }) : null)));
+  return panel;
+}
+
+/** The foot of the page: the Sheet link once signed in, and the version (main.ts fills that in). */
+function drawFoot() {
+  const link = document.getElementById('sheetlink');
+  if (!link) return;
+  const url = isSignedIn() && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+/.test(S.sheet_url) ? S.sheet_url : '';
+  link.hidden = !url;
+  link.querySelector('a')?.setAttribute('href', url || '#');
 }
 
 function rowOf(r: Row): HTMLElement {
@@ -634,6 +856,7 @@ function deleteLink(id: string, label = 'Delete this receipt'): HTMLElement {
   const spot = h('div', { class: 'del' });
   const ask = () => spot.replaceChildren(h('div', { class: 'confirm', role: 'alert' },
     h('p', {}, photosOf(id).length ? 'Delete this receipt and its photos?' : 'Delete this receipt?'),
+    deleteEffect(id) ? h('p', {}, deleteEffect(id)) : null,
     h('div', { class: 'two2in' },
       button('Yes, delete it', 'danger', async (): Promise<void> => {
         spot.inert = true;
@@ -669,7 +892,7 @@ function receiptScreen(id: string): HTMLElement {
   const FOR = { Both: 'both', Sarah: 'Sarah', Michael: 'Michael' } as const;
   return h('div', { class: 'detail' },
     title(r.store || 'No store name'), h('p', { class: 'sub1' }, r.date ? longDay(r.date) : 'No date'), h('p', { class: 'big' }, r.total_cents === null ? 'No total' : formatMoney(r.total_cents)),
-    r.total_cents !== null && r.for ? h('p', {}, h('b', {}, whoseLine(r)), ' ', h('span', { class: 'quiet' }, [r.paid_by ? r.paid_by + ' paid.' : '', owesLine(r.for, r.paid_by, s.owed)].filter(Boolean).join(' '))) : null,
+    r.total_cents !== null && r.for ? h('p', {}, h('b', {}, whoseLine(r)), ' ', h('span', { class: 'quiet' }, [r.paid_by ? r.paid_by + ' paid.' : '', owesNow(r, s.owed)].filter(Boolean).join(' '))) : null,
     photoBlock(id, false),
     h('ul', { class: 'ditems' },
       ...items.map((i) => line(i.description || 'Item', i.amount_cents, i.category + (byItem ? ', ' + FOR[i.for] : ''))),
@@ -679,6 +902,28 @@ function receiptScreen(id: string): HTMLElement {
     r.total_cents !== null ? h('details', { class: 'fold' }, h('summary', {}, 'Totals by category'),
       h('ul', { class: 'ditems' }, ...categoryTotals(s).map((c) => line(c.category, c.cents))), h('p', { class: 'quiet' }, 'Tax and tip are included.')) : null,
     h('div', { class: 'acts' }, button('Change something', 'second', () => go('form', id, true)), deleteLink(id)));
+}
+
+const paidBackOf = (id: string) => S.paid_back.reduce((n, p) => n + (p.receipt_id === id ? p.amount_cents : 0), 0);
+
+/** What this receipt still adds to Who owes, once some of it may have been paid back. */
+function owesNow(r: Receipt, owed: number): string {
+  const paid = paidBackOf(r.receipt_id);
+  if (!paid || statusOf(r, itemsOf(r.receipt_id)) === 'Needs finishing') return owesLine(r.for, r.paid_by, owed);
+  const open = owed - paid;
+  return open === 0 ? 'Paid back.' : (open > 0 ? 'Michael owes Sarah ' : 'Sarah owes Michael ') + formatMoney(Math.abs(open)) + ' for this one, changed after it was paid back.';
+}
+
+/** What deleting a receipt does to Who owes, said in the question (SPEC: a paid-back one leaves the balance as it is). */
+function deleteEffect(id: string): string {
+  const r = receiptOf(id);
+  if (!r) return '';
+  const items = itemsOf(id);
+  const open = owedOf(r, items) - (statusOf(r, items) === 'Needs finishing' ? 0 : paidBackOf(id));
+  const paid = paidBackOf(id) !== 0 && statusOf(r, items) !== 'Needs finishing';
+  if (paid && !open) return 'It was paid back already, so Who owes stays as it is.';
+  if (paid) return `What was paid back stays paid. The ${formatMoney(Math.abs(open))} not paid back yet comes out of Who owes.`;
+  return open ? `Its ${formatMoney(Math.abs(open))} comes out of Who owes.` : '';
 }
 
 /** "Michael $x, Sarah $y" or whose receipt it is. */

@@ -280,6 +280,16 @@ function settle(r, items) {
   };
 }
 
+/**
+ * What a receipt adds to Who owes before any paying back (rule 7). Plus: Michael owes Sarah.
+ * A receipt that needs finishing, which includes one with nobody picked as Who paid, adds nothing.
+ * @param {Receipt} r
+ * @param {Item[]} items
+ */
+function owedOf(r, items) {
+  return statusOf(r, items) === 'Needs finishing' ? 0 : settle(r, items).owed;
+}
+
 /** True when a settled receipt adds up (rule 6). It can only be false through a bug. @param {ReceiptInput} r @param {ReturnType<typeof settle>} s */
 function addsUp(r, s) {
   const total = r.total_cents || 0;

@@ -1,5 +1,5 @@
 /* One page for two people: a white sheet on a bright wall (design: mockup B). */
-:root{--bg:#cbe6fb;--ink:#0f3048;--soft:#46627a;--card:#fff;--line:#c5d9e8;--tint:#eaf4fc;--go:#c33d1c;--goink:#fff;--focus:#0f3048;--r:12px;--ok:#1f7a55;--upd:#0f3048;--updink:#fff;--font:Figtree,"Segoe UI",system-ui,sans-serif}
+:root{--bg:#cbe6fb;--ink:#0f3048;--soft:#46627a;--card:#fff;--line:#c5d9e8;--tint:#eaf4fc;--go:#c33d1c;--goink:#fff;--focus:#0f3048;--r:12px;--ok:#1f7a55;--upd:#0f3048;--updink:#fff;--m:#1c5fa8;--mbg:#d9e9fa;--s:#8a2f6b;--sbg:#f6dfee;--font:Figtree,"Segoe UI",system-ui,sans-serif}
 [hidden]{display:none!important}
 *{box-sizing:border-box;min-width:0}
 html{color-scheme:light;-webkit-text-size-adjust:100%}
@@ -142,6 +142,56 @@ section{background:#fff;border-radius:16px;padding:12px;margin:16px 0}
 .glance .zoom .pic{max-height:15dvh;overflow:auto}
 .glance .kept{margin-bottom:6px}
 .glance .zoom .pic img{max-height:none}
-@media(max-width:420px){.grid td,.grid th{padding-inline:4px}.grid{font-size:16px}.chip{margin-left:0;display:table}}
+/* The home page: report header, the grid with categories beside it, Who owes (design: mockup B). */
+.who{display:inline-block;border-radius:99px;padding:1px 11px;font-size:15px;font-weight:700;white-space:nowrap}
+.wM{background:var(--mbg);color:var(--m)}
+.wS{background:var(--sbg);color:var(--s)}
+.wX{background:linear-gradient(90deg,var(--mbg) 50%,var(--sbg) 50%);color:var(--ink)}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--tint);border-radius:var(--r);padding:4px}
+.seg button{min-height:44px;padding:0 14px;border-radius:var(--r);font-weight:700;font-size:16px}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.seg.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;margin:8px 0;background:#fff}
+.seg.four button{padding:0 2px;min-height:48px}
+.ctl{display:grid;gap:4px}
+.when{max-width:420px}
+.when select{font-weight:700;border-color:var(--ink)}
+.dates{margin-top:4px}
+.months{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:420px;margin:10px 0}
+.meter{height:18px;border-radius:9px;background:var(--s);overflow:hidden;margin-top:12px}
+.meter i{display:block;height:100%;background:var(--m)}
+.ends{display:flex;justify-content:space-between;font-size:17px;margin-top:4px}
+.ends span:first-child{color:var(--m)}
+.ends span:last-child{color:var(--s)}
+aside{background:#fff;border-radius:16px;padding:12px}
+.cols{display:grid;gap:14px;margin:16px 0}
+.cols section{margin:0}
+.pickview{margin-top:14px}
+.pickview .seg{background:#fff;display:grid;grid-template-columns:1fr 1fr}
+.vr aside,.vc .rec{display:none}
+.only .owepanel{max-width:680px}
+.unf h2{margin:4px 0 8px}
+.finder{width:100%}
+.search{margin:6px 0 2px;max-width:520px}
+.findbox{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end;background:var(--tint);border-radius:14px;padding:12px;margin-bottom:10px}
+.wide{display:none}
+.grid tfoot td,.state tfoot td{font-weight:800}
+.drill>li{border-bottom:1px solid var(--line)}
+.catrow{display:flex;justify-content:space-between;gap:12px;width:100%;min-height:52px;align-items:center;font-weight:700;font-size:19px;text-align:left}
+.catrow:hover{background:var(--tint)}
+.catrow span:first-child::before{content:"+";display:inline-block;width:24px;color:var(--soft)}
+.catrow[aria-expanded=true] span:first-child::before{content:"\2013"}
+.drill ul{padding:0 0 10px 24px}
+.drill ul button{display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:6px 0;min-height:44px}
+.drill ul button span:first-child{overflow-wrap:anywhere}
+.drill .n{flex:none}
+.drill small,.blk{display:block}
+.owhead{margin-top:6px}
+.owepanel .confirm,.owepanel>.second{margin:12px 0;max-width:420px}
+.owe td:first-child{white-space:normal}
+.backline{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sheetlink small{display:block}
+.sheetlink a{display:inline-flex;align-items:center;min-height:44px;font-weight:700;color:inherit}
+@media(max-width:420px){.grid td,.grid th{padding-inline:4px}.grid{font-size:16px}.chip{margin-left:0;display:table}.grid .who{padding:1px 8px;font-size:14px}.seg.four button{font-size:15px}}
 @media(min-width:760px){.desk{display:block}}
+@media(min-width:900px){.wide{display:table-cell}.cols{grid-template-columns:minmax(0,1fr) 330px;align-items:start}aside{padding:20px}.pickview{display:none}.vr aside,.vc .rec{display:block}.ctl{grid-template-columns:minmax(0,520px) minmax(0,300px);gap:20px;align-items:start}.seg.four{margin:0}}
 @media(min-width:900px){.page{padding-bottom:40px}.bar{display:none}.addbtn{display:block;width:auto;padding-inline:34px}section{padding:20px}.top h1{font-size:60px}#sheet{width:600px;margin:auto;border-radius:22px;padding:0 30px}.dtop{margin:0 -30px;padding:4px 30px}}
