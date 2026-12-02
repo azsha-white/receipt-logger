@@ -4,7 +4,7 @@ import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
   addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, hasReplaced, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
   itemsByReceipt, markPaidBack, photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, retake, rows, S, saveDraft, typeInstead, undoPaidBack,
-  readingDraft, undoRetake, untouched,
+  readingDraft, storeRefill, undoRetake, untouched,
   type Row, type ShownPhoto,
 } from './state.ts';
 import {
@@ -616,7 +616,12 @@ function formScreen(id: string): HTMLElement {
   const field = (key: 'store' | 'date' | 'total' | 'extra', label: string, props: Record<string, unknown> = {}) => {
     const input = h('input', {
       id: 'f' + key, value: d[key], autocomplete: 'off', ...props,
-      oninput: () => { d[key] = input.value; if (key === 'store') dropMark(d, 'store'); touched(); },
+      oninput: () => {
+        d[key] = input.value;
+        // Item fills of another store go back to what was read; this store's come (gate L17).
+        if (key === 'store') { dropMark(d, 'store'); if (storeRefill(d)) drawItems(); }
+        touched();
+      },
     });
     return { input, label: h('label', {}, label, input) };
   };
@@ -653,6 +658,7 @@ function formScreen(id: string): HTMLElement {
       storeReadAs.replaceChildren(...readAs(was, 'Read as', () => {
         useRead(d, 'store');
         f.store.input.value = d.store;
+        if (storeRefill(d)) drawItems();
         touched();
         f.store.input.focus();
       }));

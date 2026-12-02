@@ -2,7 +2,7 @@
 import { call, CallError, type ListData, type SavedItem } from './client.ts';
 import { browserStore, createQueue, type Waiting } from './queue.ts';
 import { fromBase64, readyToSend, toBase64 } from './files.ts';
-import { fillFromReading, isBlank, newDraft, readDraft, readingOf, sameTyping, toSave, type Draft } from './draft.ts';
+import { fillFromReading, isBlank, newDraft, readBy, readDraft, readingOf, sameTyping, storeChanged, toSave, type Draft } from './draft.ts';
 import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
@@ -179,6 +179,11 @@ export const draftFor = (id: string): Draft | undefined => (Object.hasOwn(drafts
 
 /** A receipt as its form opens, with what earlier fixes at this store fill in while it is an unsaved reading. */
 export const readingDraft = (r: Receipt): Draft => readDraft(r, itemsOf(r.receipt_id), S.learned ?? [], categories());
+/** The store box changed: item fills of another store go, this store's come (only while it is an unsaved reading). */
+export function storeRefill(d: Draft): boolean {
+  const r = receiptOf(d.receipt_id);
+  return storeChanged(d, r && !r.checked_at && readBy(r) ? itemsOf(r.receipt_id) : null, S.learned ?? [], categories());
+}
 
 /** The form as it is before anyone types. A photo alone has no date: today would only be a guess. */
 export function untouched(id: string): Draft {

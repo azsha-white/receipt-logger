@@ -455,13 +455,28 @@ const MAX_LEARNED = 1000;
  *   category?: { read: string, use: string } }> }} LearnedFill
  */
 
+/** Words a branch number follows: "STORE 1234", "NO 12". */
+const BRANCH_WORD = /^(store|str|no|nbr|num|number|branch|unit|loc|location)$/;
 /**
- * The form of a store or item name that rules are matched on: lower case, letters and digits only, no "#123" and no
- * words that are only digits. "WM SUPERCENTER #1234" and "wm supercenter" match. @param {unknown} text
+ * The form of a store or item name that rules are matched on: lower case, letters and digits only. A branch number
+ * goes: "#123", a number after STORE or NO, and a long number (4 digits or more). A number that is part of the name
+ * stays: "99 Ranch Market", "7-Eleven", "76"; and "STORE 24" alone stays "store 24", apart from "STORE 7".
+ * "WM SUPERCENTER #1234" and "wm supercenter" match. @param {unknown} text
  */
 function learnKey(text) {
-  return String(text === null || text === undefined ? '' : text).toLowerCase()
-    .replace(/#\s*\d+/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter((w) => w && !/^\d+$/.test(w)).join(' ');
+  const words = String(text === null || text === undefined ? '' : text).toLowerCase()
+    .replace(/#\s*\d+/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(Boolean);
+  const number = (/** @type {string} */ w) => /^\d+$/.test(w);
+  /** @type {boolean[]} */
+  const drop = words.map(() => false);
+  words.forEach((w, i) => {
+    if (!number(w)) return;
+    if (i > 0 && BRANCH_WORD.test(words[i - 1] ?? '')) drop[i] = drop[i - 1] = true;
+    else if (w.length >= 4) drop[i] = true;
+  });
+  const kept = words.filter((_, i) => !drop[i]);
+  // Nothing of a name is left but numbers and "store": the number is the name.
+  return (kept.some((w) => !number(w) && !BRANCH_WORD.test(w)) ? kept : words).join(' ');
 }
 
 /** @param {LearnKind} kind @param {string} store @param {string} read */
@@ -492,8 +507,22 @@ function applyLearned(store, items, rules, categories) {
   if (!idx.size) return out;
   const s = learnKey(store) ? idx.get(learnRuleKey('store', '', store)) : undefined;
   if (s !== undefined && s !== store) out.store = { read: store, use: s };
-  const at = s !== undefined ? s : store;
-  if (!learnKey(at)) return out;
+  out.items = itemFills(idx, s !== undefined ? s : store, items, categories);
+  return out;
+}
+
+/**
+ * The item names and categories the rules of one store fill in, for a store the person typed: the store's own rules
+ * only, no store rule. @param {string} store @param {LearnItem[]} items @param {LearnedRule[]} rules
+ * @param {string[]} [categories] @returns {LearnedFill['items']}
+ */
+const learnedItems = (store, items, rules, categories) => itemFills(ruleIndex(rules), store, items, categories);
+
+/** @param {Map<string, string>} idx @param {string} at @param {LearnItem[]} items @param {string[]} [categories] */
+function itemFills(idx, at, items, categories) {
+  /** @type {LearnedFill['items']} */
+  const out = {};
+  if (!idx.size || !learnKey(at)) return out;
   items.forEach((it) => {
     if (!it.item_id) return;
     /** @type {LearnedFill['items'][string]} */
@@ -503,7 +532,7 @@ function applyLearned(store, items, rules, categories) {
     if (n !== undefined && n !== name) { fill.name = { read: name, use: n }; name = n; }
     const c = learnKey(name) ? idx.get(learnRuleKey('category', at, name)) : undefined;
     if (c !== undefined && c !== it.category && c !== NOT_MATCHED && (!categories || categories.includes(c))) fill.category = { read: it.category, use: c };
-    if (fill.name || fill.category) out.items[it.item_id] = fill;
+    if (fill.name || fill.category) out[it.item_id] = fill;
   });
   return out;
 }
@@ -512,6 +541,8 @@ function applyLearned(store, items, rules, categories) {
  * What the first Save of a read receipt teaches, comparing what was read with what was saved. Items are matched by
  * item_id; an added or deleted item teaches nothing, nor does an empty value or one over LEARN_TEXT_MAX characters.
  * Kept as filled: kept. Fixed again: the rule takes the new value. Put back to what was read: the rule goes.
+ * Saved under another store than the one the page filled the items from, a name or category that is just that store's
+ * fill teaches nothing: the person did not make that fix (a form open before the store was changed, gate L17).
  * Amounts, dates, whose it is, who paid and the split are never looked at.
  * @param {{ store: string, items: LearnItem[] }} read
  * @param {{ store: string, items: LearnItem[] }} saved
@@ -538,6 +569,11 @@ function learnedChanges(read, saved, rules) {
     idx.set(k, now);
   };
   const store = saved.store.trim();
+  // The store the page took item fills from: the learned one, or as read.
+  const fromStore = learnKey(read.store) ? idx.get(learnRuleKey('store', '', read.store.trim())) ?? read.store.trim() : read.store.trim();
+  const elsewhere = learnKey(fromStore) !== learnKey(store) ? new Map(idx) : null;
+  const filledThere = (/** @type {LearnKind} */ kind, /** @type {string} */ key, /** @type {string} */ now) =>
+    !!elsewhere && !!learnKey(key) && elsewhere.get(learnRuleKey(kind, fromStore, key)) === now;
   teach('store', '', read.store.trim(), read.store.trim(), store);
   /** @type {Map<string, LearnItem>} */
   const wasById = new Map();
@@ -546,8 +582,8 @@ function learnedChanges(read, saved, rules) {
     const was = it.item_id ? wasById.get(it.item_id) : undefined;
     if (!was) return;
     const name = it.description.trim();
-    teach('item', store, was.description.trim(), was.description.trim(), name);
-    teach('category', store, name, was.category, it.category);
+    if (!filledThere('item', was.description.trim(), name)) teach('item', store, was.description.trim(), was.description.trim(), name);
+    if (!filledThere('category', name, it.category)) teach('category', store, name, was.category, it.category);
   });
   return ops;
 }

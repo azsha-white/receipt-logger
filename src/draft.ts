@@ -1,6 +1,6 @@
 // What is being typed on a receipt form, before Save. Pure: no page, no storage.
 import {
-  applyLearned, difference, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
+  applyLearned, difference, learnedItems, learnKey, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
   type Item, type LearnedRule, type Payer, type Receipt, type ReceiptInput, type Whose,
 } from './shared/receipts.js';
 import type { SavedItem } from './client.ts';
@@ -25,7 +25,7 @@ export type Draft = {
    * Boxes filled in from an earlier fix at this store (the Learned tab), each with what was read there, so the form
    * can mark them and put the reading back. A box typed in loses its mark.
    */
-  learned?: { store?: string; items?: Record<string, { name?: string; category?: string }> };
+  learned?: { store?: string; items?: Record<string, { name?: string; category?: string }>; /** The store the item fills are of. */ at?: string };
   /** Versions this form has sent, so a lost answer is not taken for the other person's change. */
   sent: string[];
 };
@@ -119,7 +119,7 @@ export function fillFromReading(d: Draft, old: Draft, read: Draft): void {
   // The learned marks go with the boxes that took the reading.
   const marks: NonNullable<Draft['learned']> = {};
   if (read.learned?.store !== undefined && d.store === read.store) marks.store = read.learned.store;
-  if (read.learned?.items && d.items === read.items) marks.items = read.learned.items;
+  if (read.learned?.items && d.items === read.items) { marks.items = read.learned.items; marks.at = read.learned.at; }
   d.learned = marks.store !== undefined || marks.items ? marks : undefined;
 }
 
@@ -144,8 +144,47 @@ export function readDraft(r: Receipt, items: SavedItem[], rules: LearnedRule[], 
     if (f.category) { it.category = f.category.use; m.category = f.category.read; }
     (marks.items ??= {})[it.item_id] = m;
   }
+  if (marks.items) marks.at = fill.store?.use ?? r.store;
   if (marks.store !== undefined || marks.items) d.learned = marks;
   return d;
+}
+
+/**
+ * The store box now says another store than the one the item fills came from (gate L17): those names and categories
+ * go back to what was read, and the rules of the store now in the box fill in, only into items nobody typed in.
+ * read: the items as read, or null when the receipt is no unsaved reading. True when an item changed.
+ */
+export function storeChanged(d: Draft, read: SavedItem[] | null, rules: LearnedRule[], categories?: string[]): boolean {
+  let changed = false;
+  const marks = d.learned?.items;
+  if (marks && learnKey(d.store) !== learnKey(d.learned?.at ?? '')) {
+    for (const it of d.items) {
+      const m = marks[it.item_id];
+      if (!m) continue;
+      if (m.name !== undefined) it.description = m.name;
+      if (m.category !== undefined) it.category = m.category;
+    }
+    delete d.learned!.items;
+    delete d.learned!.at;
+    if (d.learned!.store === undefined) delete d.learned;
+    changed = true;
+  }
+  if (d.learned?.items || !read || !rules.length || !learnKey(d.store)) return changed;
+  const asRead = new Map(read.map((i) => [i.item_id, i]));
+  const untouched = d.items.filter((it) => !it.gone && asRead.get(it.item_id)?.description === it.description && asRead.get(it.item_id)?.category === it.category);
+  const fill = learnedItems(d.store, untouched, rules, categories);
+  const items: NonNullable<NonNullable<Draft['learned']>['items']> = {};
+  for (const it of untouched) {
+    const f = fill[it.item_id];
+    if (!f) continue;
+    const m: { name?: string; category?: string } = {};
+    if (f.name) { it.description = f.name.use; m.name = f.name.read; }
+    if (f.category) { it.category = f.category.use; m.category = f.category.read; }
+    items[it.item_id] = m;
+  }
+  if (!Object.keys(items).length) return changed;
+  d.learned = { ...d.learned, items, at: d.store };
+  return true;
 }
 
 export type LearnedBox = 'store' | 'name' | 'category';
@@ -161,7 +200,7 @@ export function dropMark(d: Draft, box: LearnedBox, it?: DraftItem): void {
   else if (it && d.learned.items?.[it.item_id]) {
     delete d.learned.items[it.item_id]![box];
     if (!Object.keys(d.learned.items[it.item_id]!).length) delete d.learned.items[it.item_id];
-    if (!Object.keys(d.learned.items).length) delete d.learned.items;
+    if (!Object.keys(d.learned.items).length) { delete d.learned.items; delete d.learned.at; }
   }
   if (d.learned.store === undefined && !d.learned.items) delete d.learned;
 }

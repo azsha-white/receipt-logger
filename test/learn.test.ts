@@ -6,7 +6,7 @@ import { GOOD_READING, makeGoogle, type FakeGoogle } from '../dev/fake-google.ts
 import {
   applyLearned, learnedChanges, learnKey, MAX_LEARNED, newUlid, type LearnedRule, type LearnItem, type Receipt,
 } from '../src/shared/receipts.js';
-import { draftOf, dropMark, fillFromReading, learnedCount, readBefore, readDraft, sameTyping, toSave, useRead } from '../src/draft.ts';
+import { draftOf, dropMark, fillFromReading, learnedCount, readBefore, readDraft, sameTyping, storeChanged, toSave, useRead } from '../src/draft.ts';
 import type { SavedItem } from '../src/client.ts';
 
 const PASS = 'teapot lantern otter quilt';
@@ -49,10 +49,97 @@ const rules = (g: G): LearnedRule[] => g.call(g.session, 'list').data.learned;
 test('learnKey: the same store or item however the receipt prints the number', () => {
   assert.equal(learnKey('WM SUPERCENTER #1234'), 'wm supercenter');
   assert.equal(learnKey('wm  supercenter # 98'), 'wm supercenter');
-  assert.equal(learnKey('GV 2% MLK'), 'gv mlk'); // a word of only digits is left out
+  assert.equal(learnKey('GV 2% MLK'), 'gv 2 mlk');
   assert.equal(learnKey('Café Été'), 'café été');
-  assert.equal(learnKey('1234 5678'), '');
   assert.equal(learnKey(null), '');
+});
+
+test('gate L18: a number that is part of a store name stays; only a branch number goes', () => {
+  // Branch numbers: "#12", after STORE or NO, or 4 digits and more.
+  assert.equal(learnKey('WALMART STORE 1234'), 'walmart');
+  assert.equal(learnKey('WALMART STORE 12'), 'walmart');
+  assert.equal(learnKey('SAFEWAY NO. 0457'), 'safeway');
+  assert.equal(learnKey('SHELL OIL 57410'), 'shell oil');
+  // Part of the name: kept, so different stores stay apart.
+  assert.equal(learnKey('99 RANCH MARKET'), '99 ranch market');
+  assert.notEqual(learnKey('99 RANCH MARKET'), learnKey('RANCH MARKET'));
+  assert.equal(learnKey('7-ELEVEN #3321'), '7 eleven');
+  assert.equal(learnKey('76'), '76');
+  assert.equal(learnKey('STORE 24'), 'store 24');
+  assert.notEqual(learnKey('STORE 24'), learnKey('STORE 7'));
+  assert.equal(learnKey('1234 5678'), '1234 5678');
+  // "76" is learned, and only for "76".
+  const ops = learnedChanges({ store: '76', items: [] }, { store: '76 Gas', items: [] }, []);
+  assert.deepEqual(ops.map((o) => [o.op, o.read, o.use]), [['add', '76', '76 Gas']]);
+  const rules: LearnedRule[] = [{ kind: 'store', store: '', read: 'STORE 24', use: 'Corner Shop' }];
+  assert.equal(applyLearned('STORE 24', [], rules).store?.use, 'Corner Shop');
+  assert.equal(applyLearned('STORE 7', [], rules).store, undefined);
+  assert.equal(applyLearned('RANCH MARKET', [], [{ kind: 'store', store: '', read: '99 RANCH MARKET', use: '99 Ranch' }]).store, undefined);
+});
+
+test('gate L17: the store changed on the form (Zara to H&M): item fills of Zara go back to what was read and teach H&M nothing', () => {
+  const g = ready();
+  // Earlier: a reading of WESTFIELD MALL was fixed to Zara, with an item name and its category.
+  const a = readOne(g, 'WESTFIELD MALL', [['TSHIRT BASIC', 1299], ['SOCKS', 499]]);
+  const da = readDraft(a.receipt, a.items, rules(g), CATS);
+  da.store = 'Zara';
+  da.items[0]!.description = 'Kids T-shirt';
+  da.items[0]!.category = 'Other';
+  saveForm(g, a.receipt, da);
+  assert.equal(learnedRows(g).length, 3);
+  // Now a receipt from H&M in the same mall: the page fills Zara and Zara's item fixes.
+  const b = readOne(g, 'WESTFIELD MALL', [['TSHIRT BASIC', 999], ['SOCKS', 499]]);
+  const read = b.items;
+  const db = readDraft(b.receipt, read, rules(g), CATS);
+  assert.deepEqual([db.store, db.items[0]!.description, db.items[0]!.category], ['Zara', 'Kids T-shirt', 'Other']);
+  // The person types H&M: the Zara fills go back to what was read, unmarked.
+  db.store = 'H&M';
+  dropMark(db, 'store');
+  assert.equal(storeChanged(db, read, rules(g), CATS), true);
+  assert.deepEqual([db.items[0]!.description, db.items[0]!.category, db.learned], ['TSHIRT BASIC', 'Groceries', undefined]);
+  assert.equal(learnedCount(db), 0);
+  saveForm(g, b.receipt, db);
+  const rows = learnedRows(g);
+  assert.ok(!rows.some((r) => r[1] === 'H&M'), 'nothing learned for H&M: ' + JSON.stringify(rows));
+  assert.deepEqual(rows.find((r) => r[0] === 'store'), ['store', '', 'WESTFIELD MALL', 'H&M', 0, 1]);
+
+  // A page from before the fix saves the Zara fills under H&M: the script still teaches H&M nothing from them.
+  const c = readOne(g, 'WESTFIELD MALL', [['TSHIRT BASIC', 999]]);
+  const dc = readDraft(c.receipt, c.items, rules(g), CATS);
+  dc.store = 'Zara';
+  dropMark(dc, 'store');
+  storeChanged(dc, c.items, rules(g), CATS);
+  assert.equal(dc.items[0]!.description, 'Kids T-shirt', 'typing Zara fills in Zara\'s fix');
+  saveForm(g, c.receipt, dc); // the store rule back to Zara, Zara's item rule kept
+  const e = readOne(g, 'WESTFIELD MALL', [['TSHIRT BASIC', 999]]);
+  const de = readDraft(e.receipt, e.items, rules(g), CATS);
+  assert.equal(de.items[0]!.description, 'Kids T-shirt');
+  de.store = 'H&M'; // no storeChanged: the old page
+  saveForm(g, e.receipt, de);
+  assert.ok(!learnedRows(g).some((r) => r[1] === 'H&M'), 'a fill from Zara is not a fix at H&M');
+  // A fix the person makes at H&M is learned.
+  const f = readOne(g, 'WESTFIELD MALL', [['TSHIRT BASIC', 999]]);
+  const df = readDraft(f.receipt, f.items, rules(g), CATS);
+  df.store = 'H&M';
+  dropMark(df, 'store');
+  storeChanged(df, f.items, rules(g), CATS);
+  df.items[0]!.description = 'Basic tee';
+  saveForm(g, f.receipt, df);
+  assert.ok(learnedRows(g).some((r) => r[0] === 'item' && r[1] === 'H&M' && r[3] === 'Basic tee'));
+  // Typing a store that has rules fills in its own fixes, marked, into items nobody typed in.
+  const h = readOne(g, 'WESTFIELD MALL', [['TSHIRT BASIC', 999], ['SOCKS', 499]]);
+  const dh = readDraft(h.receipt, h.items, rules(g), CATS);
+  assert.deepEqual([dh.store, dh.items[0]!.description], ['H&M', 'Basic tee']);
+  dh.items[1]!.description = 'Wool socks'; // typed: stays
+  dh.store = 'Zara';
+  dropMark(dh, 'store');
+  assert.equal(storeChanged(dh, h.items, rules(g), CATS), true);
+  assert.deepEqual([dh.items[0]!.description, dh.items[0]!.category, readBefore(dh, 'name', dh.items[0]), dh.items[1]!.description, dh.learned?.at],
+    ['Kids T-shirt', 'Other', 'TSHIRT BASIC', 'Wool socks', 'Zara']);
+  // Half typed: no store has rules, every fill goes back to what was read.
+  dh.store = 'Zar';
+  storeChanged(dh, h.items, rules(g), CATS);
+  assert.deepEqual([dh.items[0]!.description, dh.items[0]!.category, dh.items[1]!.description, dh.learned], ['TSHIRT BASIC', 'Groceries', 'Wool socks', undefined]);  assert.equal(learnKey(null), '');
 });
 
 test('learn: a fixed store, item name and category fill in the next reading of that store, marked; another store is not touched', () => {
