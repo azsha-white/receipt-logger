@@ -72,13 +72,7 @@ function actionPhotoGet_(p) {
   var at = isUlid(p.photo_id) ? rowsWhere_(t.photos, 'Photo ID', p.photo_id)[0] : undefined;
   var photo = at === undefined ? null : photoFromRow(t.photos.rows[at]);
   if (!photo || !photo.file_id) fail_('NOT_FOUND', 'This photo is not here.');
-  var resp = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(photo.file_id) + '?alt=media', {
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
-    muteHttpExceptions: true
-  });
-  if (resp.getResponseCode() === 404) fail_('NOT_FOUND', 'This photo is not in the Drive folder any more.');
-  if (resp.getResponseCode() !== 200) fail_('PHOTO_FAILED', 'The photo could not be opened. Try again.');
-  return { mime: photo.mime, base64: Utilities.base64Encode(resp.getContent()) };
+  return { mime: photo.mime, base64: Utilities.base64Encode(photoBytes_(photo.file_id)) };
 }
 
 /** photo.delete { photo_id }. The last photo of a receipt with nothing filled in takes the receipt with it. */
@@ -116,6 +110,16 @@ function findFile_(folder, name) {
     pageSize: 1
   });
   return found.files && found.files.length ? found.files[0] : null;
+}
+
+function photoBytes_(fileId) {
+  var resp = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media', {
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  if (resp.getResponseCode() === 404) fail_('NOT_FOUND', 'This photo is not in the Drive folder any more.');
+  if (resp.getResponseCode() !== 200) fail_('PHOTO_FAILED', 'The photo could not be opened. Try again.');
+  return resp.getContent();
 }
 
 function createFile_(folder, name, mime, bytes) {

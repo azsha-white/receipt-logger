@@ -4,6 +4,32 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-01 — One-page app, slice 2: read and split (branch `one-page`, not released)
+
+Photos are read through the script (Haiku, one Sonnet retry when the prices do not add up), and each receipt says whose it is, who paid and who owes. Owner decision the same day: Who paid is a dropdown; a split starts with nobody chosen, never filled in from earlier receipts, and saves anyway with "Who paid?" in the list and no Who owes amount.
+
+**State now**
+- Observed: 93 node tests pass, `tsc --noEmit` is clean, `npm run build` succeeds and `dist/` holds no fake backend (searched for `__fake`, `fake-backend`, `fake-google`, the fake passcode: no match). A headless Chromium drive on the fake backend passes 164 of 164 checks at 390 and 1280 wide, at most 1.02 GB of memory.
+- Not run: anything against real Claude or real Google. docs/SETUP.md Part 8 lists what the owner checks.
+- The 14-receipt question from slice 1 (items $25.25 on a $50.00 total, no Not matched line): slice 1's receipt screen never worked out Not matched, and PLAN puts Not matched in slice 2. The receipt now shows "Not matched $24.75" and category totals.
+
+**Shape**
+- Script: `apps-script/Reader.js` (the 'read' action: rate limit, key from Script Properties, photos as base64, structured output, the retry, merge into the Sheet). Rules both sides use are in `src/shared/receipts.js` (cleanReading, readingAddsUp, betterReading, suggestedFix, findDuplicate, categoryTotals).
+- Page: `src/state.ts` (reading in the background, merged only into an unsaved receipt), `src/draft.ts` (fillFromReading, moneyOf, pickWhose, typePart), `src/whose.ts` (Whose is it, the split box, Who paid).
+- `npm run dev` fakes the reader: add `?fake=mismatch|partly|failed|timeout|nokey` to the page address.
+
+**Gotchas**
+- A reading fills only empty fields, or fields the last reading filled and nobody changed. It never overwrites typing.
+- A reading that ends after the receipt was saved or deleted is dropped; the script also refuses to read a saved receipt, so Try reading again shows only before the first save.
+- The odd cent of a half and half split goes to Michael (shared rule, tested).
+- Sheet columns are "Michael share" and "Sarah share" (no apostrophe).
+- HEIC photos are not sent to the reader (Claude does not take them); they are still kept. Whether iPhone photos arrive as JPEG is for the owner's device check.
+
+**Reach**
+Branch only. `main` and the live page are unchanged.
+
+---
+
 # 2026-12-01 — One-page app, slice 1: come in and keep it (branch `one-page`, not released)
 
 The M0 check page is replaced by the first working slice of the one-page app: household passcode, photos kept first, a simple form, the list, deleting. Reading receipts is slice 2, so adding a photo leads to the form with the photo on screen. Not to be released on its own: a saved receipt stays "Needs finishing" in the Sheet because whose it is and who paid arrive in slice 2. The page names only what its form can fill in (`stillMissing` in `src/draft.ts` is the one thing slice 2 changes for that).

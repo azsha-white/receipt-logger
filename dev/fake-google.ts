@@ -76,6 +76,33 @@ export function fakeSheet(name: string, log: string[], hooks: Hooks, makeDate = 
   };
 }
 
+// ---- the reader. Answers are made up here; nothing is ever sent anywhere.
+
+export type ReadRequest = {
+  model: string; max_tokens: number; output_config: Record<string, unknown>;
+  messages: { role: string; content: { type: string; text?: string; source?: { type: string; media_type: string; data: string } }[] }[];
+};
+export type ReadReply = { code: number; json: unknown };
+
+/** The answer Claude would give, around what it read. */
+export function readerSays(reading: unknown, stop_reason = 'end_turn'): ReadReply {
+  return { code: 200, json: { type: 'message', stop_reason, content: [{ type: 'thinking', thinking: '', signature: 'fake' }, { type: 'text', text: JSON.stringify(reading) }] } };
+}
+
+const line = (description: string, amount_cents: number, category_guess = 'Groceries', unsure = false) => ({ description, qty: null, amount_cents, category_guess, unsure });
+
+const READ_ITEMS = [
+  line('Organic milk', 549), line('Eggs, large', 429), line('Sourdough bread', 599), line('Chicken thighs', 1184),
+  line('Baby spinach', 349), line('Bananas', 187), line('Vitamin D', 1099, 'Health'), line('Dish soap', 425, 'Household'),
+  line('Store coupon', -200),
+];
+/** 46.21 of items, 2.65 tax, 48.86 in all. */
+export const GOOD_READING = { store: 'Corner Market', date: '2026-11-19', tax_cents: 265, tip_cents: null, total_cents: 4886, items: READ_ITEMS };
+/** One price misread: 18.84 instead of 11.84. */
+export const MISMATCH_READING = { ...GOOD_READING, items: READ_ITEMS.map((i) => (i.description === 'Chicken thighs' ? { ...i, amount_cents: 1884, unsure: true } : i)) };
+/** No date, and no total. */
+export const PARTLY_READING = { ...GOOD_READING, date: null, total_cents: null };
+
 export type FakeFile = { id: string; name: string; mimeType: string; parents: string[]; bytes: number[]; trashed: boolean };
 
 export function makeGoogle() {
@@ -106,6 +133,10 @@ export function makeGoogle() {
   const cache = new Map<string, { v: string; until: number }>();
   const files: FakeFile[] = [];
   const lock = { held: false };
+  const reader = {
+    requests: [] as { headers: Record<string, string>; body: ReadRequest }[],
+    reply: (_body: ReadRequest, _n: number): ReadReply => readerSays(GOOD_READING),
+  };
   const ui = { prompts: [] as string[], alerts: [] as string[], answers: [] as (string | null)[] };
   const signed = (b: Uint8Array) => Array.from(b, (n) => (n > 127 ? n - 256 : n));
   const raw = (bytes: number[]) => Buffer.from(bytes.map((n) => n & 255));
@@ -190,7 +221,15 @@ export function makeGoogle() {
     },
     ScriptApp: { getOAuthToken: () => 'fake-oauth' },
     UrlFetchApp: {
-      fetch: (url: string) => {
+      fetch: (url: string, options?: { headers?: Record<string, string>; payload?: string }) => {
+        if (lock.held) throw new Error('UrlFetchApp called while the lock is held');
+        if (url === 'https://api.anthropic.com/v1/messages') {
+          log.push('claude.request');
+          const body = JSON.parse(options?.payload ?? '{}') as ReadRequest;
+          reader.requests.push({ headers: options?.headers ?? {}, body });
+          const answer = reader.reply(body, reader.requests.length); // may throw, like a timeout
+          return { getResponseCode: () => answer.code, getContentText: () => JSON.stringify(answer.json) };
+        }
         log.push('drive.media');
         const f = files.find((x) => x.id === /files\/([^?]+)/.exec(url)?.[1]);
         return { getResponseCode: () => (f ? 200 : 404), getContent: () => f?.bytes ?? [] };
@@ -213,7 +252,7 @@ export function makeGoogle() {
     if (!s) throw new Error('No tab ' + n);
     return s;
   };
-  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, ui, postText, call };
+  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, postText, call };
 }
 
 export type FakeGoogle = ReturnType<typeof makeGoogle>;

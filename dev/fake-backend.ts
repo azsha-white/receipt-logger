@@ -2,16 +2,28 @@
 // Everything is forgotten when the dev server stops.
 import type { Plugin } from 'vite';
 import type { IncomingMessage } from 'node:http';
-import { makeGoogle } from './fake-google.ts';
+import { GOOD_READING, makeGoogle, MISMATCH_READING, PARTLY_READING, readerSays, type ReadReply } from './fake-google.ts';
 
 /** For the local fake only. The real passcode is set by the owner in the Sheet and is nowhere in this repository. */
 export const DEV_PASSCODE = 'paper lantern fake otter';
 const DELAY_MS = 150;
+/** How long a reading takes. Other requests go through meanwhile, as on the real script. */
+const READ_MS = 1500;
+
+/** "?fake=..." on the page's address picks what the reader answers. */
+const READERS: Record<string, () => ReadReply> = {
+  ok: () => readerSays(GOOD_READING),
+  mismatch: () => readerSays(MISMATCH_READING),
+  partly: () => readerSays(PARTLY_READING),
+  failed: () => ({ code: 500, json: { type: 'error' } }),
+  timeout: () => { throw new Error('Address unavailable: timed out'); },
+};
 
 function start() {
   const google = makeGoogle();
   google.gas.setup();
   google.gas.setPasscode_(DEV_PASSCODE);
+  google.gas.setReaderKey_('not-a-real-key-local-fake');
   return google;
 }
 
@@ -44,7 +56,13 @@ export function fakeBackend(): Plugin {
             log: google.log,
           }));
         } else {
-          await new Promise((done) => setTimeout(done, DELAY_MS));
+          const mode = new URL(req.url ?? '/', 'http://fake').searchParams.get('fake') ?? 'ok';
+          const isRead = /"action":"read"/.test(body);
+          if (isRead) {
+            google.gas.setReaderKey_(mode === 'nokey' ? '' : 'not-a-real-key-local-fake');
+            google.reader.reply = READERS[mode] ?? READERS.ok!;
+          }
+          await new Promise((done) => setTimeout(done, isRead && mode !== 'nokey' ? READ_MS : DELAY_MS));
           res.end(req.method === 'POST' ? google.postText(body) : google.gas.doGet().text);
         }
       });

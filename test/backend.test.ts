@@ -49,7 +49,7 @@ test('1.1 before sign-in every request gets the same bytes, and nothing is read 
     JSON.stringify({ action: 'list', session: 'f'.repeat(64) }), JSON.stringify({ action: 'list', session: 7 }),
     '{"action":"who.knows"}', JSON.stringify({ action: 'constructor', session: 'f'.repeat(64) }),
     '{"action":"sign_in"}', '{"action":"sign_in","payload":{"passcode":5}}', '{"action":"sign_in","payload":{"passcode":"x"}}',
-    ...['photo.add', 'photo.get', 'photo.delete', 'receipt.save', 'receipt.delete', 'sign_out'].map((action) => JSON.stringify({ action, payload: {} })),
+    ...['photo.add', 'photo.get', 'photo.delete', 'receipt.save', 'receipt.delete', 'read', 'sign_out'].map((action) => JSON.stringify({ action, payload: {} })),
   ];
   for (const b of bodies) assert.equal(g.postText(b), expected, b);
   assert.equal(g.gas.doPost(undefined).text, expected);

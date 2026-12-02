@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { buildEnvelope, isScriptUrl, parseApiResponse } from '../src/api.ts';
 import { fitInside, fromBase64, LONGEST_SIDE, sniffImageFormat } from '../src/files.ts';
 import { APPS_SCRIPT_URL } from '../src/config.ts';
-import { badAmounts, blankItem, draftOf, isBlank, newDraft, offeredTotal, sameTyping, stillMissing, toSave } from '../src/draft.ts';
+import {
+  backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, isBlank, moneyOf, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
+  sameTyping, stillMissing, toSave, typePart, type Draft,
+} from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
 import type { Receipt } from '../src/shared/receipts.js';
 
@@ -112,13 +115,120 @@ test('a saved receipt opens as the form and goes back unchanged, parts the form 
   assert.deepEqual(back.items, [{ item_id: 'i1', line: 1, description: 'x', qty: 2, amount_cents: -500, category: 'Other', for: 'Both', unsure: false }]);
 });
 
-test('1.10 what is still missing is said in words, and only what the form can fill in', () => {
+test('1.10 what is still missing is said in words', () => {
   const r: Receipt = {
     receipt_id: ID, date: '', store: '', total_cents: null, extra_cents: null, for: '', paid_by: '', split_how: '', michael_cents: null,
     source: 'typed', checked_at: 'x', reading: '', added_at: '', updated_at: '', revision: 'r1', unreadable: false,
   };
-  assert.deepEqual(stillMissing(r).sort(), ['the date', 'the total']);
-  assert.deepEqual(stillMissing({ ...r, date: '2026-12-01', total_cents: 1 }), []);
+  assert.deepEqual(stillMissing(r).sort(), ['the date', 'the total', 'who paid', 'whose it is']);
+  assert.deepEqual(stillMissing({ ...r, date: '2026-12-01', total_cents: 1, for: 'Split', paid_by: 'Sarah' }), []);
+});
+
+// ---- a reading, whose it is, the split
+
+const READ: Receipt = {
+  receipt_id: ID, date: '2026-11-19', store: 'Corner Market', total_cents: 4886, extra_cents: 265, for: '', paid_by: '', split_how: '', michael_cents: null,
+  source: 'photo', checked_at: '', reading: 'ok', added_at: 'a', updated_at: 'u2', revision: '', unreadable: false,
+};
+const readItem = (n: number, amount_cents: number | null, unsure = false) =>
+  ({ receipt_id: ID, item_id: 'i' + n, line: n, description: 'Item ' + n, qty: null, amount_cents, category: 'Groceries', for: 'Both' as const, unsure });
+const readDraft = (...items: ReturnType<typeof readItem>[]): Draft => draftOf(READ, items);
+const withTotal = (total: string): Draft => ({ ...newDraft(ID, 'typed', '2026-12-01'), total });
+
+test('2.4 and 2.6 a reading fills in only what nobody typed', () => {
+  const old = newDraft(ID, 'photo', '');
+  const d = structuredClone(old);
+  d.store = 'What I typed';
+  d.rest.for = 'Sarah';
+  fillFromReading(d, old, readDraft(readItem(1, 4621)));
+  assert.deepEqual([d.store, d.date, d.total, d.extra, d.items.length, d.items[0]!.amount, d.rest.for], ['What I typed', '2026-11-19', '48.86', '2.65', 1, '46.21', 'Sarah']);
+
+  const mine = structuredClone(old);
+  mine.items[0]!.description = 'Bread';
+  mine.total = '5';
+  fillFromReading(mine, old, readDraft(readItem(1, 4621), readItem(2, 1)));
+  assert.deepEqual([mine.total, mine.items.map((i) => i.description)], ['5', ['Bread']]);
+
+  const partly = structuredClone(old);
+  fillFromReading(partly, old, draftOf({ ...READ, reading: 'partly', date: '', total_cents: null }, [readItem(1, 100)]));
+  assert.deepEqual([partly.store, partly.date, partly.total, partly.read_at], ['Corner Market', '', '', 'u2']);
+});
+
+test('2.4 a second reading replaces the first one where it was left as it was', () => {
+  const first = draftOf({ ...READ, updated_at: 'u1', store: 'Comer Market' }, [readItem(1, 1)]);
+  const d = structuredClone(first);
+  d.date = '2026-11-20';
+  fillFromReading(d, first, readDraft(readItem(1, 4621)));
+  assert.deepEqual([d.store, d.date, d.items[0]!.amount], ['Corner Market', '2026-11-20', '46.21']);
+});
+
+test('2.5 the doubtful line, its fix, and nothing doubtful once it adds up', () => {
+  const d = readDraft(readItem(1, 2000), readItem(2, 3321, true));
+  const it = doubtfulItem(d);
+  assert.equal(it, d.items[1]);
+  assert.equal(moneyOf(d).diff, -700);
+  assert.equal(fixFor(d, it!), '26.21');
+  it!.amount = '26.21';
+  assert.equal(doubtfulItem(d), null);
+  assert.equal(fixFor(d, it!), null);
+  assert.equal(doubtfulItem(readDraft(readItem(1, 2000, true), readItem(2, 3321, true))), null);
+});
+
+test('2.1 who paid starts as the person whose receipt it is; a split starts empty; a pick stays', () => {
+  const d = withTotal('10');
+  pickWhose(d, 'Michael');
+  assert.equal(d.rest.paid_by, 'Michael');
+  pickWhose(d, 'Split');
+  assert.equal(d.rest.paid_by, '', 'a split is never filled in: nothing is assumed');
+  pickWhose(d, 'Sarah');
+  assert.equal(d.rest.paid_by, 'Sarah');
+  pickPayer(d, 'Michael');
+  pickWhose(d, 'Split');
+  pickWhose(d, 'Sarah');
+  assert.equal(d.rest.paid_by, 'Michael', 'once picked it stays');
+  const saved = draftOf({ ...READ, for: 'Michael', paid_by: 'Michael' }, []);
+  pickWhose(saved, 'Sarah');
+  assert.equal(saved.rest.paid_by, 'Michael', 'who paid a saved receipt does not change by itself');
+  const split = withTotal('10');
+  pickWhose(split, 'Split');
+  const { receipt } = toSave(split);
+  assert.deepEqual([receipt.for, receipt.paid_by, stillMissing({ ...READ, ...receipt, checked_at: 'x' })], ['Split', '', ['who paid']], 'saving an empty who paid still works');
+});
+
+test('2.7 a split: both amounts, typing one changes the other, the odd cent is Michael\'s', () => {
+  const d = withTotal('10.01');
+  pickWhose(d, 'Split');
+  const parts = () => { const s = moneyOf(d).settled!; return [s.michael, s.sarah]; };
+  assert.deepEqual(parts(), [501, 500]);
+  assert.equal(typePart(d, 'Sarah', '2.50'), true);
+  assert.deepEqual([parts(), d.rest.split_how, d.rest.michael_cents], [[751, 250], 'amount', 751]);
+  assert.equal(typePart(d, 'Michael', '10.01'), true);
+  assert.deepEqual(parts(), [1001, 0]);
+  for (const bad of ['10.02', '-1', 'ten', '']) {
+    assert.equal(typePart(d, 'Michael', bad), false);
+    assert.deepEqual([parts(), d.rest.split_how], [[501, 500], 'even']);
+  }
+  typePart(d, 'Michael', '9');
+  d.total = '8';
+  assert.equal(partTooBig(d), true);
+  assert.deepEqual(parts(), [400, 400]);
+  assert.deepEqual(toSave({ ...d, rest: { ...d.rest, for: 'Sarah' } }).receipt.michael_cents, null);
+});
+
+test('2.7 by item: Both, Sarah, Michael, and back to half and half', () => {
+  const d = withTotal('10');
+  d.items = [{ ...blankItem([]), description: 'a', amount: '6' }, { ...blankItem([]), description: 'b', amount: '4' }];
+  pickWhose(d, 'Split');
+  const parts = () => { const s = moneyOf(d).settled!; return [s.michael, s.sarah]; };
+  giveItem(d, d.items[0]!, 'Sarah');
+  assert.deepEqual([d.rest.split_how, parts()], ['by_item', [200, 800]]);
+  giveItem(d, d.items[1]!, 'Michael');
+  assert.deepEqual(parts(), [400, 600]);
+  typePart(d, 'Sarah', '1');
+  assert.deepEqual([parts(), d.items.map((i) => i.for)], [[900, 100], ['Both', 'Both']]);
+  giveItem(d, d.items[1]!, 'Michael');
+  backToEven(d);
+  assert.deepEqual([d.rest.split_how, parts(), d.items[1]!.for], ['even', [500, 500], 'Both']);
 });
 
 // ---- photos waiting to be sent

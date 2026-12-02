@@ -1,7 +1,7 @@
 // What is being typed on a receipt form, before Save. Pure: no page, no storage.
 import {
-  FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, suggestedTotal,
-  type Item, type Receipt, type ReceiptInput,
+  difference, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
+  type Item, type Payer, type Receipt, type ReceiptInput, type Whose,
 } from './shared/receipts.js';
 import type { SavedItem } from './client.ts';
 
@@ -13,8 +13,12 @@ export type Draft = {
   total: string;
   extra: string;
   items: DraftItem[];
-  /** What the form does not show, passed on untouched. */
+  /** Whose it is, the split and who paid: picked, not typed. */
   rest: Pick<ReceiptInput, 'for' | 'paid_by' | 'split_how' | 'michael_cents' | 'source'>;
+  /** A person picked who paid, so nothing fills it in any more. */
+  payer_set?: boolean;
+  /** The reading this typing already has in it. */
+  read_at?: string;
   /** The saved version this typing started from. */
   based_on: string;
   /** Versions this form has sent, so a lost answer is not taken for the other person's change. */
@@ -27,9 +31,12 @@ export const blankItem = (rows: { category: string }[]): DraftItem =>
 export function newDraft(receiptId: string, source: 'photo' | 'typed', date: string): Draft {
   return {
     receipt_id: receiptId, store: '', date, total: '', extra: '', items: [blankItem([])],
-    rest: { for: '', paid_by: '', split_how: '', michael_cents: null, source }, based_on: '', sent: [],
+    rest: { for: '', paid_by: '', split_how: '', michael_cents: null, source }, payer_set: false, based_on: '', sent: [],
   };
 }
+
+/** Which reading filled this receipt in: '' while there is none. */
+export const readingOf = (r: Receipt) => (r.reading === 'ok' || r.reading === 'partly' ? r.updated_at : '');
 
 export function draftOf(r: Receipt, items: SavedItem[]): Draft {
   return {
@@ -38,26 +45,29 @@ export function draftOf(r: Receipt, items: SavedItem[]): Draft {
       ? items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, amount: plainMoney(i.amount_cents), category: i.category || FIRST_CATEGORY, for: i.for, unsure: i.unsure, gone: false }))
       : [blankItem([])],
     rest: { for: r.for, paid_by: r.paid_by, split_how: r.split_how, michael_cents: r.michael_cents, source: r.source },
-    based_on: r.revision, sent: [],
+    payer_set: r.paid_by !== '', read_at: readingOf(r), based_on: r.revision, sent: [],
   };
 }
 
-const kept = (d: Draft) => d.items.filter((i) => !i.gone);
+export const kept = (d: Draft) => d.items.filter((i) => !i.gone);
 const asItem = (i: DraftItem, at: number): Item =>
   ({ item_id: i.item_id, line: at + 1, description: i.description.trim(), qty: i.qty, amount_cents: parseMoney(i.amount), category: i.category, for: i.for, unsure: i.unsure });
 
-/** Nothing typed yet. The date does not count: a new form fills it in. */
+const noItems = (d: Draft) => d.items.every((i) => !i.gone && !i.description.trim() && !i.amount.trim());
+
+/** Nothing typed or picked yet. The date does not count: a new form fills it in. */
 export const isBlank = (d: Draft) =>
-  ![d.store, d.total, d.extra].some((t) => t.trim()) && kept(d).every((i) => !i.description.trim() && !i.amount.trim());
+  !d.rest.for && !d.payer_set && ![d.store, d.total, d.extra].some((t) => t.trim()) && kept(d).every((i) => !i.description.trim() && !i.amount.trim());
 
 /** The same typing, whatever was sent before. */
 export const sameTyping = (a: Draft, b: Draft) => {
-  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], items: kept(d) });
+  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, items: kept(d) });
   return bare(a) === bare(b);
 };
 
 export const toSave = (d: Draft): { receipt: ReceiptInput; items: Item[] } => ({
-  receipt: { receipt_id: d.receipt_id, date: d.date, store: d.store.trim(), total_cents: parseMoney(d.total), extra_cents: parseMoney(d.extra), ...d.rest },
+  receipt: { receipt_id: d.receipt_id, date: d.date, store: d.store.trim(), total_cents: parseMoney(d.total), extra_cents: parseMoney(d.extra), ...d.rest,
+    ...(d.rest.for === 'Split' ? {} : { split_how: '' as const, michael_cents: null }) },
   items: kept(d).filter((i) => i.description.trim() || i.amount.trim()).map(asItem),
 });
 
@@ -73,8 +83,78 @@ export function offeredTotal(d: Draft): string | null {
 }
 export const asDollars = (plain: string) => formatMoney(parseMoney(plain) ?? 0);
 
-const WORDS = { total: 'the total', date: 'the date', checked: 'a look by one of you', unreadable: 'an amount that was changed in the Sheet' } as const;
-/** What the form can still fill in. Whose it is and who paid arrive with the next slice of the form. */
+// ---- what a photo was read as, arriving while someone may be typing
+
+/**
+ * Put a reading into typing that is under way. Only what the person has not touched is filled in: boxes that are empty or
+ * still hold what was there before.
+ */
+export function fillFromReading(d: Draft, old: Draft, read: Draft): void {
+  for (const key of ['store', 'date', 'total', 'extra'] as const) if (!d[key].trim() || d[key] === old[key]) d[key] = read[key];
+  if (noItems(d) || JSON.stringify(kept(d)) === JSON.stringify(old.items)) d.items = read.items;
+  d.read_at = read.read_at ?? '';
+}
+
+// ---- whose it is, the split, who paid
+
+/** The split of what is typed so far. Nothing is settled until there is a total. */
+export function moneyOf(d: Draft) {
+  const { receipt, items } = toSave(d);
+  return { receipt, items, diff: difference(receipt, items), settled: receipt.total_cents === null ? null : settle(receipt, items) };
+}
+
+export const hasItems = (d: Draft) => kept(d).some((i) => i.description.trim() || i.amount.trim());
+
+/** The line a misreading is most likely in, when there is exactly one. */
+export function doubtfulItem(d: Draft): DraftItem | null {
+  const rows = kept(d);
+  const fix = suggestedFix(rows.map(asItem), moneyOf(d).diff);
+  return fix ? rows[fix.index]! : null;
+}
+/** The price that would make everything add up, as typed text. Null when it adds up already. */
+export function fixFor(d: Draft, it: DraftItem): string | null {
+  const { diff } = moneyOf(d);
+  const cents = diff ? (parseMoney(it.amount) ?? 0) + diff : null;
+  return cents === null || parseMoney(plainMoney(cents)) !== cents ? null : plainMoney(cents);
+}
+
+/** Who paid starts as the person whose receipt it is, until someone picks. A split starts with nobody: nothing is assumed. */
+export function pickWhose(d: Draft, whose: Exclude<Whose, ''>): void {
+  d.rest.for = whose;
+  if (whose === 'Split' && !d.rest.split_how) d.rest.split_how = 'even';
+  if (!d.payer_set) d.rest.paid_by = whose === 'Split' ? '' : whose;
+}
+export function pickPayer(d: Draft, who: Payer): void {
+  d.rest.paid_by = who;
+  d.payer_set = true;
+}
+export function backToEven(d: Draft): void {
+  Object.assign(d.rest, { split_how: 'even', michael_cents: null });
+  d.items.forEach((i) => { i.for = 'Both'; });
+}
+/** One person's part, typed. False when it cannot be: then it is half and half again. */
+export function typePart(d: Draft, who: Exclude<Payer, ''>, text: string): boolean {
+  const T = parseMoney(d.total);
+  const v = parseMoney(text);
+  const ok = T !== null && v !== null && v >= Math.min(0, T) && v <= Math.max(0, T);
+  d.items.forEach((i) => { i.for = 'Both'; });
+  Object.assign(d.rest, ok ? { split_how: 'amount', michael_cents: who === 'Michael' ? v : T - v } : { split_how: 'even', michael_cents: null });
+  return ok;
+}
+export function giveItem(d: Draft, it: DraftItem, who: DraftItem['for']): void {
+  it.for = who;
+  const any = kept(d).some((i) => i.for !== 'Both');
+  Object.assign(d.rest, { split_how: any ? 'by_item' : 'even', michael_cents: null });
+}
+/** True when the amount typed earlier no longer fits the total, so the split is half and half. */
+export function partTooBig(d: Draft): boolean {
+  const T = parseMoney(d.total);
+  const m = d.rest.michael_cents;
+  return d.rest.for === 'Split' && d.rest.split_how === 'amount' && T !== null && m !== null && (m < Math.min(0, T) || m > Math.max(0, T));
+}
+
+const WORDS = { total: 'the total', date: 'the date', for: 'whose it is', paid_by: 'who paid', checked: 'a look by one of you', unreadable: 'an amount that was changed in the Sheet' } as const;
+/** What still has to be filled in, in words. */
 export function stillMissing(r: Receipt): string[] {
-  return missingParts(r).flatMap((m) => (m === 'for' || m === 'paid_by' ? [] : [WORDS[m]]));
+  return missingParts(r).map((m) => WORDS[m]);
 }

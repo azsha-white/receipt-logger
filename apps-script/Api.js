@@ -44,7 +44,8 @@ function route_(req) {
     'photo.get': actionPhotoGet_,
     'photo.delete': actionPhotoDelete_,
     'receipt.save': actionReceiptSave_,
-    'receipt.delete': actionReceiptDelete_
+    'receipt.delete': actionReceiptDelete_,
+    'read': actionRead_
   };
   if (!Object.prototype.hasOwnProperty.call(actions, req.action)) {
     return errorResponse('BAD_REQUEST', 'Unknown action. The page and the script may be different versions.');

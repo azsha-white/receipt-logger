@@ -287,3 +287,130 @@ export function addsUp(r, s) {
     s.lines.reduce((n, l) => n + l.sarah, 0) === s.sarah &&
     s.michael + s.sarah === total;
 }
+
+// ---- reading a photo. The model's answer is never trusted: everything is cleaned and checked here.
+
+/**
+ * @typedef {{ description: string, qty: number | null, amount_cents: number | null, category: string, unsure: boolean }} ReadItem
+ * @typedef {{ store: string, date: string, total_cents: number | null, extra_cents: number | null, items: ReadItem[] }} Reading
+ */
+
+/** The most photos one reading sends. The rest stay as photos of the receipt. */
+export const MAX_READ_PHOTOS = 20;
+export const READ_DUPLICATE_DAYS = 30;
+
+/** Long runs of digits (card numbers) never reach the Sheet. @param {unknown} v @param {number} max */
+function printedText(v, max) {
+  return typeof v === 'string' ? cleanText(v.replace(/\d(?:[ -]?\d){11,18}/g, '[number removed]'), max) : '';
+}
+
+/**
+ * What the model answered, cleaned. Null when there is nothing in it to use.
+ * @param {any} raw
+ * @param {readonly string[]} categories the household's active categories
+ * @param {string} today "YYYY-MM-DD"; a receipt from after tomorrow is a misreading
+ * @returns {Reading | null}
+ */
+export function cleanReading(raw, categories, today) {
+  if (!raw || typeof raw !== 'object') return null;
+  const latest = new Date(Date.parse(today + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  const tax = centsOrNull(raw.tax_cents);
+  const tip = centsOrNull(raw.tip_cents);
+  /** @type {ReadItem[]} */
+  const items = [];
+  (Array.isArray(raw.items) ? raw.items : []).slice(0, MAX_ITEMS).forEach((/** @type {any} */ i) => {
+    if (!i || typeof i !== 'object') return;
+    const description = printedText(i.description, 200);
+    const amount = centsOrNull(i.amount_cents);
+    if (!description && amount === null) return;
+    const guess = cleanText(i.category_guess, 40).toLowerCase();
+    const category = categories.find((c) => c.toLowerCase() === guess);
+    items.push({
+      description,
+      qty: typeof i.qty === 'number' && isFinite(i.qty) && i.qty > 0 && i.qty <= 9999 ? i.qty : null,
+      amount_cents: amount,
+      category: category === undefined || category === NOT_MATCHED ? 'Other' : category,
+      unsure: i.unsure === true || amount === null,
+    });
+  });
+  const reading = {
+    store: printedText(raw.store, 120),
+    date: isDay(raw.date) && raw.date >= '2000-01-01' && raw.date <= latest ? raw.date : '',
+    total_cents: centsOrNull(raw.total_cents),
+    extra_cents: tax === null && tip === null ? null : centsOrNull((tax || 0) + (tip || 0)),
+    items,
+  };
+  const nothing = !reading.store && !reading.date && reading.total_cents === null && !items.length;
+  return nothing ? null : reading;
+}
+
+/**
+ * Printed total minus items, tax and tip. Null without a total.
+ * @param {{ total_cents: number | null, extra_cents: number | null }} r
+ * @param {{ amount_cents: number | null }[]} items
+ */
+export function difference(r, items) {
+  return r.total_cents === null ? null : r.total_cents - itemsSum(items) - (r.extra_cents || 0);
+}
+
+/** Total and date are there, and the prices add up exactly. @param {Reading} x */
+export function readingAddsUp(x) {
+  return x.date !== '' && difference(x, x.items) === 0;
+}
+
+/** The better of two readings: more of store, date and total, then the smaller difference. @param {Reading | null} a @param {Reading | null} b */
+export function betterReading(a, b) {
+  if (!a || !b) return a || b;
+  const parts = (/** @type {Reading} */ x) => (x.store ? 1 : 0) + (x.date ? 1 : 0) + (x.total_cents === null ? 0 : 1);
+  if (parts(a) !== parts(b)) return parts(a) > parts(b) ? a : b;
+  const off = (/** @type {Reading} */ x) => {
+    const d = difference(x, x.items);
+    return d === null ? Infinity : Math.abs(d);
+  };
+  return off(a) < off(b) ? a : b;
+}
+
+/**
+ * The one line to point at when the prices do not add up: the only one the reading was unsure of. Null when there is
+ * none or more than one, or no fix would be a possible price.
+ * @param {{ amount_cents: number | null, unsure: boolean }[]} items
+ * @param {number | null} diff from difference()
+ * @returns {{ index: number, cents: number } | null}
+ */
+export function suggestedFix(items, diff) {
+  if (!diff) return null;
+  const unsure = items.map((i, n) => (i.unsure ? n : -1)).filter((n) => n >= 0);
+  if (unsure.length !== 1) return null;
+  const cents = centsOrNull((items[unsure[0]].amount_cents || 0) + diff);
+  return cents === null ? null : { index: unsure[0], cents };
+}
+
+// ---- helping a person fill in the form
+
+/**
+ * A receipt that looks like this one again: same store, date and total, and added in the last 30 days.
+ * @template {{ receipt_id: string, store: string, date: string, total_cents: number | null, added_at: string }} T
+ * @param {{ receipt_id: string, store: string, date: string, total_cents: number | null }} r
+ * @param {T[]} receipts
+ * @param {number} nowMs
+ * @returns {T | null}
+ */
+export function findDuplicate(r, receipts, nowMs) {
+  const name = (/** @type {string} */ s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  if (!name(r.store) || !r.date || r.total_cents === null) return null;
+  return receipts.find((x) => x.receipt_id !== r.receipt_id && x.date === r.date && x.total_cents === r.total_cents &&
+    name(x.store) === name(r.store) && !(Date.parse(x.added_at) < nowMs - READ_DUPLICATE_DAYS * 86400000)) || null;
+}
+
+/**
+ * Category totals of a settled receipt, largest first, Not matched last. They add to the printed total.
+ * @param {ReturnType<typeof settle>} s
+ * @returns {{ category: string, cents: number }[]}
+ */
+export function categoryTotals(s) {
+  /** @type {Map<string, number>} */
+  const sums = new Map();
+  s.lines.forEach((l) => sums.set(l.category, (sums.get(l.category) || 0) + l.value));
+  return [...sums].map(([category, cents]) => ({ category, cents }))
+    .sort((a, b) => (a.category === NOT_MATCHED ? 1 : 0) - (b.category === NOT_MATCHED ? 1 : 0) || b.cents - a.cents);
+}

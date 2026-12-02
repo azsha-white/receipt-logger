@@ -2,11 +2,15 @@
 import { button, h, longDay, placeToast, shortDay, title, toast } from './dom.ts';
 import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
-  addPhotos, categories, deletePhoto, deleteReceipt, draftFor, dropDraft, isAllThereIs, itemsOf, keepDraft, newId, onChange, photosOf, pictureOf,
-  queue, rebase, receiptOf, refresh, rows, S, saveDraft, untouched, type Row, type ShownPhoto,
+  addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
+  photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, rows, S, saveDraft, untouched, type Row, type ShownPhoto,
 } from './state.ts';
-import { asDollars, badAmounts, blankItem, isBadAmount, offeredTotal, stillMissing, type Draft } from './draft.ts';
-import { formatMoney, type Receipt } from './shared/receipts.js';
+import {
+  asDollars, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, offeredTotal, readingOf,
+  stillMissing, type Draft, type DraftItem,
+} from './draft.ts';
+import { choice, owesLine, whoseBlock } from './whose.ts';
+import { categoryTotals, findDuplicate, formatMoney, MAX_READ_PHOTOS, NOT_MATCHED, settle, statusOf, type Receipt } from './shared/receipts.js';
 
 const app = document.getElementById('app')!;
 const sheet = document.getElementById('sheet') as HTMLDialogElement;
@@ -64,6 +68,8 @@ function show() {
   const at = place();
   const over =
     at.name === 'add' ? addScreen() :
+    at.name === 'photos' && exists(at.id) ? photosScreen(at.id) :
+    at.name === 'reading' && exists(at.id) ? readingScreen(at.id) :
     at.name === 'form' && exists(at.id) ? formScreen(at.id) :
     at.name === 'receipt' && receiptOf(at.id) ? receiptScreen(at.id) :
     at.name === 'saved' && saved ? savedScreen(saved.receipt, saved.unread) : null;
@@ -145,6 +151,9 @@ function lockScreen(): HTMLElement {
 // ---- the list
 
 const needsFinishing = (r: Row) => !r.receipt || stillMissing(r.receipt).length > 0;
+/** Only who paid is missing: the list asks just that. */
+const onlyPayer = (r: Row) => !!r.receipt && stillMissing(r.receipt).join() === 'who paid';
+const pricesOff = (r: Row) => !!r.receipt && statusOf(r.receipt, itemsOf(r.id)) === 'Check prices';
 
 function notSaved(photos: readonly ShownPhoto[]): string {
   const big = photos.filter((p) => p.state === 'too big').length;
@@ -158,7 +167,7 @@ function notSaved(photos: readonly ShownPhoto[]): string {
 let drawnHome = '';
 function drawHome() {
   const all = rows();
-  const now = JSON.stringify([all, S.loaded, S.problem]);
+  const now = JSON.stringify([all.map((r) => [r, pricesOff(r), isReading(r.id)]), S.loaded, S.problem]);
   if (now === drawnHome) return; // the same list: leave the focus where it is
   drawnHome = now;
   // What needs finishing comes first, then the newest.
@@ -181,19 +190,21 @@ function drawHome() {
 }
 
 function rowOf(r: Row): HTMLElement {
-  const open = () => go(r.draft || needsFinishing(r) ? 'form' : 'receipt', r.id);
+  const reading = needsFinishing(r) && isReading(r.id);
+  const open = () => go(reading && !r.draft ? 'reading' : isUnread(r) ? 'photos' : r.draft || needsFinishing(r) || pricesOff(r) ? 'form' : 'receipt', r.id);
   const date = r.draft?.date || r.receipt?.date || '';
   const store = r.draft?.store.trim() || r.receipt?.store || (needsFinishing(r) ? 'Not finished yet' : 'No store name');
   const unsaved = notSaved(r.photos);
   const notes = [
     needsFinishing(r) && r.photos.length ? (unsaved || `${count(r.photos.length, 'photo')} kept`) : unsaved,
+    reading ? 'Reading it…' : '',
     r.draft ? 'Typing not saved yet' : '',
   ].filter(Boolean).join('. ');
   return h('tr', { class: 'row', onclick: open },
     h('td', {}, date ? shortDay(date) : h('span', { class: 'quiet' }, 'No date')),
     h('td', {},
       h('button', { type: 'button', class: 'rowbtn', onclick: (e: Event) => { e.stopPropagation(); open(); } },
-        store, needsFinishing(r) ? h('span', { class: 'chip' }, 'Needs finishing') : null),
+        store, onlyPayer(r) ? h('span', { class: 'chip' }, 'Who paid?') : needsFinishing(r) ? h('span', { class: 'chip' }, 'Needs finishing') : pricesOff(r) ? h('span', { class: 'chip' }, 'Check prices') : null),
       notes ? h('small', {}, notes) : null),
     h('td', { class: 'n' }, r.receipt && r.receipt.total_cents !== null ? formatMoney(r.receipt.total_cents) : ''));
 }
@@ -216,7 +227,7 @@ function pick(then: (files: File[]) => void) {
 async function startWith(files: File[]) {
   const id = newId();
   fresh = id;
-  if (await addPhotos(id, files)) go('form', id, place().name === 'add');
+  if (await addPhotos(id, files)) go('photos', id, place().name === 'add');
 }
 
 /** Photos dropped on the page or pasted: onto the open form, otherwise as a new receipt. */
@@ -225,7 +236,7 @@ function listenForPictures() {
     const files = [...(list ?? [])].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|hei[cf])$/i.test(f.name));
     if (!files.length || !isSignedIn()) return false;
     const at = place();
-    if (at.name === 'form' && sheet.open) void addPhotos(at.id, files);
+    if ((at.name === 'form' || at.name === 'photos') && sheet.open) void addPhotos(at.id, files);
     else if (at.name === 'add' || !sheet.open) void startWith(files);
     else return false;
     return true;
@@ -248,11 +259,45 @@ function addScreen(): HTMLElement {
     }));
 }
 
+// ---- photos first: kept, then read
+
+function readNow(id: string) {
+  void readReceipt(id);
+  go('reading', id, true);
+}
+
+function photosScreen(id: string): HTMLElement {
+  const left = h('p', { class: 'warn', role: 'status' });
+  const read = button('Read it', 'main', () => readNow(id));
+  const look = () => {
+    const n = photosOf(id).length;
+    read.hidden = !n;
+    left.hidden = n <= MAX_READ_PHOTOS;
+    left.textContent = `Only the first ${MAX_READ_PHOTOS} of these ${n} photos will be read. All of them are kept.`;
+  };
+  look();
+  live(look);
+  return h('div', { class: 'add' }, title('Add a receipt'), photoBlock(id, true), left, read,
+    button('Type it in by hand', 'link center', () => go('form', id, true)),
+    h('div', { class: 'under' }, button('Finish later', 'link', close), deleteLink(id, 'Throw this one away')));
+}
+
+function readingScreen(id: string): HTMLElement {
+  const done = () => { if (!isReading(id) && place().name === 'reading' && place().id === id) go('form', id, true); };
+  live(done);
+  queueMicrotask(done); // not being read (after a reload, say): straight to the form
+  const n = photosOf(id).length;
+  return h('div', { class: 'add' }, title('Reading your receipt'),
+    h('p', { role: 'status' }, n === 1 ? 'Your photo is already kept.' : `Your ${n} photos are already kept.`),
+    h('p', { class: 'quiet' }, 'This takes a few seconds, longer for a long receipt.'),
+    button('Stop', 'second', () => go('form', id, true)));
+}
+
 // ---- photos of one receipt
 
-function photoBlock(receiptId: string, editing: boolean): HTMLElement {
-  const block = h('div', { class: 'photos' });
-  let open = '';
+function photoBlock(receiptId: string, editing: boolean, showFirst = false): HTMLElement {
+  const block = h('div', { class: showFirst ? 'photos glance' : 'photos' });
+  let open = showFirst ? photosOf(receiptId)[0]?.photo_id ?? '' : '';
   let asking = false;
   let drawn = '';
   const draw = (force = false) => {
@@ -266,7 +311,7 @@ function photoBlock(receiptId: string, editing: boolean): HTMLElement {
       h('div', { class: 'tiles' },
         ...photos.map((p, i) => h('button', {
           type: 'button', class: 'tile', 'aria-expanded': String(p === shown), 'aria-label': `Photo ${i + 1} of ${photos.length}`,
-          onclick: () => { open = p === shown ? '' : p.photo_id; asking = false; draw(true); },
+          onclick: () => { open = p === shown ? '' : p.photo_id; asking = false; block.classList.remove('glance'); draw(true); },
         }, picture(p, ''))),
         editing ? h('button', { type: 'button', class: 'tile plus', 'aria-label': photos.length ? 'Add another photo' : 'Add a photo', onclick: () => pick((files) => void addPhotos(receiptId, files)) }, h('span', {}, '+')) : null),
       shown ? zoom(shown) : '',
@@ -327,11 +372,12 @@ function picture(p: ShownPhoto, alt: string): HTMLElement {
 // ---- the form
 
 function formScreen(id: string): HTMLElement {
+  catchUp(id);
   const before = receiptOf(id);
   const d: Draft = draftFor(id) ?? untouched(id);
   const box = h('div', { class: 'check' });
   const notice = h('div', { role: 'alert' });
-  const touched = () => { keepDraft(d); hints(); };
+  const touched = () => { keepDraft(d); hints(); whose.sync(); };
 
   const field = (key: 'store' | 'date' | 'total' | 'extra', label: string, props: Record<string, unknown> = {}) => {
     const input = h('input', {
@@ -357,6 +403,10 @@ function formScreen(id: string): HTMLElement {
 
   const mark = (input: HTMLInputElement, bad: boolean) => { if (bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); };
   const badNote = h('p', { class: 'err' });
+  const missed = h('p', { class: 'warn', role: 'status' });
+  const twice = h('div', { role: 'status' });
+  const off = h('p', { class: 'warn', role: 'status' });
+  let twin = '';
   function hints() {
     const offer = offeredTotal(d);
     useLine.hidden = offer === null;
@@ -365,26 +415,105 @@ function formScreen(id: string): HTMLElement {
     mark(f.total.input, isBadAmount(d.total));
     mark(f.extra.input, isBadAmount(d.extra));
     const bad = badAmounts(d);
+    const read = !before?.checked_at && !!d.read_at;
+    const gaps = read ? (['store', 'date', 'total'] as const).filter((k) => !d[k].trim()).map((k) => 'the ' + k) : [];
+    missed.hidden = !gaps.length;
+    missed.textContent = `We could not read ${gaps.join(gaps.length > 2 ? ', ' : ' and ')}. Please add ${gaps.length > 1 ? 'them' : 'it'}.`;
+    const { receipt, items, diff } = moneyOf(d);
+    const T = receipt.total_cents;
+    off.hidden = T === null || !diff || doubtOpen(diff);
+    if (T !== null && diff) {
+      off.replaceChildren(...(items.length
+        ? ['The receipt total is ', h('b', {}, formatMoney(T)), ', but the prices here come to ', h('b', {}, formatMoney(T - diff)), `. One of the prices may be wrong. You can save anyway: the ${formatMoney(diff)} left over shows as Not matched.`]
+        : [`No items yet. You can save anyway: the whole ${formatMoney(diff)} shows as Not matched.`]));
+    }
+    off.className = items.length ? 'warn' : 'quiet';
+    const same = before?.checked_at && before.store === receipt.store && before.date === receipt.date && before.total_cents === T;
+    const other = same ? null : findDuplicate(receipt, S.receipts, Date.now());
+    if ((other?.receipt_id ?? '') !== twin) {
+      twin = other?.receipt_id ?? '';
+      twice.replaceChildren(...(other ? [h('div', { class: 'warn' },
+        h('p', {}, `You may have added this one already: ${other.store}, ${shortDay(other.date)}, ${formatMoney(other.total_cents ?? 0)}. You can keep both.`),
+        deleteLink(id, 'Throw this one away'))] : []));
+    }
+    itemHints.forEach((fn) => fn());
     badNote.textContent = bad ? `${bad === 1 ? 'One amount does' : bad + ' amounts do'} not look like money, like 12.50. You can still save.` : '';
   }
 
   const list = h('ul', { class: 'items' });
+  const doubtBox = h('div', {});
+  const foldLine = h('div', {});
+  let doubt: DraftItem | null = null; // the line a misreading is most likely in
+  let itemHints: (() => void)[] = [];
+  let folded = false;
+  /** True while the doubtful line explains the difference, so nothing else has to. */
+  const doubtOpen = (diff: number | null) => !!doubt && doubt.unsure && !!diff;
+  function decide() {
+    doubt = doubtfulItem(d);
+    folded = hasItems(d) && (!!doubt || !moneyOf(d).diff);
+  }
+  const showItems = (on: boolean) => { folded = !on; drawItems(); };
   const addItem = button('Add item', 'second', () => {
     d.items.push(blankItem(d.items.filter((i) => !i.gone)));
     touched();
     drawItems();
     (list.lastElementChild?.querySelector('input') as HTMLInputElement | null)?.focus();
   });
+  function drawDoubt(row: HTMLElement) {
+    const text = h('p', {});
+    const fix = button('', 'small', () => {
+      const to = fixFor(d, doubt!);
+      if (to === null) return;
+      doubt!.amount = to;
+      doubt!.unsure = false;
+      touched();
+      drawItems();
+    });
+    itemHints.push(() => {
+      const { receipt, diff } = moneyOf(d);
+      const T = receipt.total_cents;
+      const to = doubtOpen(diff) ? fixFor(d, doubt!) : null;
+      fix.hidden = to === null;
+      if (to !== null) fix.textContent = 'Change it to ' + asDollars(to);
+      if (T !== null && diff && doubtOpen(diff)) {
+        text.replaceChildren('The receipt says ', h('b', {}, formatMoney(T)), '. The prices we read come to ', h('b', {}, formatMoney(T - diff)),
+          `, which is ${formatMoney(Math.abs(diff))} ${diff > 0 ? 'less' : 'more'}. `, h('b', {}, 'We may have misread this price.'), ' Please look at the photo.');
+      } else text.textContent = diff === 0 ? 'That adds up now.' : 'It does not add up yet.';
+    });
+    doubtBox.replaceChildren(h('div', { class: 'doubt', role: 'status' }, text, h('ul', { class: 'items' }, row), fix));
+  }
+
+  function drawFold() {
+    const others = kept(d).filter((i) => i !== doubt && (i.description.trim() || i.amount.trim()));
+    const n = others.length;
+    foldLine.replaceChildren();
+    if (!folded && !hasItems(d)) return;
+    const what = doubt ? `${n} other ${n === 1 ? 'item' : 'items'}` : count(n, 'item') + (moneyOf(d).diff === 0 ? (n === 1 ? ', adds up' : ', all add up') : '');
+    foldLine.append(h('button', { type: 'button', class: 'itemline', 'aria-expanded': String(!folded), onclick: () => { showItems(folded); foldLine.querySelector('button')?.focus(); } },
+      h('b', {}, what), folded ? h('small', {}, [...new Set(others.map((i) => i.category))].join(', ')) : null, h('u', {}, folded ? 'Tap to see them' : 'Close the items')));
+  }
+
   function drawItems() {
-    list.replaceChildren(...d.items.map((it, at) => {
+    itemHints = [];
+    if (doubt?.gone) doubt = null;
+    drawFold();
+    itemHints.push(() => {
+      const b = foldLine.querySelector('b');
+      if (b && !doubt && !folded) b.textContent = count(kept(d).filter((i) => i.description.trim() || i.amount.trim()).length, 'item');
+    });
+    list.hidden = folded;
+    addItem.hidden = folded;
+    doubtBox.replaceChildren();
+    const drawn = d.items.map((it, at): HTMLElement => {
       const name = () => it.description.trim() || 'this item';
       if (it.gone) {
         return h('li', { class: 'gone' }, h('span', {}, (it.description.trim() || 'Item') + ' deleted'),
           button('Undo', 'link', () => { it.gone = false; touched(); drawItems(); }, { 'aria-label': 'Undo, bring back ' + name() }));
       }
       const what = h('input', { id: 'n' + at, value: it.description, autocomplete: 'off', oninput: () => { it.description = what.value; del.setAttribute('aria-label', 'Delete ' + name()); touched(); } });
-      const price = h('input', { id: 'p' + at, value: it.amount, inputmode: 'decimal', autocomplete: 'off', oninput: () => { it.amount = price.value; mark(price, isBadAmount(it.amount)); touched(); } });
-      mark(price, isBadAmount(it.amount));
+      const price = h('input', { id: 'p' + at, value: it.amount, inputmode: 'decimal', autocomplete: 'off', oninput: () => { it.amount = price.value; it.unsure = false; look(); touched(); } });
+      const look = () => { mark(price, isBadAmount(it.amount)); price.classList.toggle('need', it.unsure || (!!d.read_at && !it.amount.trim() && !!it.description.trim())); };
+      look();
       const names = categories();
       const cat = h('select', { class: 'cat', id: 'c' + at, 'aria-label': 'Category', onchange: () => { it.category = cat.value; touched(); } },
         ...(names.includes(it.category) ? names : [it.category, ...names]).map((c) => h('option', { value: c }, c)));
@@ -395,8 +524,57 @@ function formScreen(id: string): HTMLElement {
         touched();
         drawItems();
       }, { 'aria-label': 'Delete ' + name() });
-      return h('li', { class: 'open' }, h('label', {}, 'Item', what), h('label', { class: 'amt' }, 'Price', price), cat, del);
-    }));
+      const who = choice('Who is it for?', 'seg3', [['Both', 'Both'], ['Sarah', 'Sarah'], ['Michael', 'Michael']] as const, () => it.for, (v) => { giveItem(d, it, v); touched(); });
+      const forw = h('div', { class: 'forw' }, h('span', {}, 'Who is it for?'), who.el);
+      itemHints.push(() => { forw.hidden = d.rest.for !== 'Split'; who.sync(); });
+      return h('li', { class: it.unsure ? 'open unsure' : 'open' }, h('label', {}, 'Item', what), h('label', { class: 'amt' }, 'Price', price),
+        it.unsure && it !== doubt ? h('small', { class: 'full' }, 'Not sure we read this price right.') : null, cat, del, forw);
+    });
+    list.replaceChildren(...drawn.filter((_, at) => d.items[at] !== doubt));
+    if (doubt) drawDoubt(drawn[d.items.indexOf(doubt)]!);
+    hints();
+  }
+
+  const whose = whoseBlock(d, () => { keepDraft(d); hints(); }, () => {
+    showItems(true);
+    foldLine.scrollIntoView({ block: 'start' });
+  });
+
+  const readNote = h('div', { role: 'status' });
+  let noted = '';
+  function drawReadNote() {
+    const r = receiptOf(id);
+    const n = photosOf(id).length;
+    const st = readStateOf(id);
+    const open = !r?.checked_at && n > 0;
+    const left = st?.left || Math.max(0, n - MAX_READ_PHOTOS);
+    const now = JSON.stringify([open, r?.reading, st, left]);
+    if (now === noted) return;
+    noted = now;
+    const again = (text: string) => button(text, 'link', () => readNow(id));
+    const failed = st?.phase === 'failed' ? st.text : r?.reading === 'failed' ? 'We could not read that one. Please type in what you see.' : '';
+    readNote.replaceChildren(...(!open ? [] :
+      st?.phase === 'reading' ? [h('p', { class: 'quiet' }, 'Still reading your photo. What it finds fills in what is empty here.')] :
+      failed ? [h('div', { class: 'warn' }, h('p', {}, failed), again('Try reading again'))] :
+      r?.reading === 'partly' ? [again('Try reading again')] :
+      r?.reading === 'ok' ? [] : [again('Read the photo')]));
+    if (open && left && r && readingOf(r)) readNote.append(h('p', { class: 'warn' }, `The first ${n - left} of ${n} photos were read. All of them are kept.`));
+  }
+
+  let seen = d.read_at ?? '';
+  const base = untouched(id);
+  /** A reading that arrives while the form is open goes into what is still empty. */
+  function arrived() {
+    if (box.inert) return;
+    const r = receiptOf(id);
+    if (r && !r.checked_at && readingOf(r) && readingOf(r) !== d.read_at && draftFor(id) !== d) fillFromReading(d, base, draftOf(r, itemsOf(id)));
+    drawReadNote();
+    if ((d.read_at ?? '') === seen) return;
+    seen = d.read_at ?? '';
+    for (const key of ['store', 'date', 'total', 'extra'] as const) if (f[key].input.value !== d[key]) f[key].input.value = d[key];
+    decide();
+    drawItems();
+    whose.sync();
   }
 
   const saveButton = button('Save', 'main', async () => {
@@ -420,6 +598,7 @@ function formScreen(id: string): HTMLElement {
     }
     box.inert = false;
     saveButton.textContent = 'Save';
+    arrived();
     notice.scrollIntoView({ block: 'center' });
   });
   const problem = (text: string, ...more: Node[]) => notice.replaceChildren(h('div', { class: 'errs' }, h('p', {}, text), ...more));
@@ -428,17 +607,21 @@ function formScreen(id: string): HTMLElement {
     keepDraft(d);
     problem('This receipt was changed on the other phone or computer. What you typed is still here. Tap Save again to keep yours.',
       button('Show the other version instead', 'link', () => { dropDraft(id); show(); }));
+    whose.sync();
   }
 
   box.append(
-    title(!before && !photosOf(id).length ? 'Type it in' : !before || !before.checked_at ? 'Fill it in, then save' : stillMissing(before).length ? 'Finish this receipt' : 'Change this receipt'),
-    photoBlock(id, true), notice,
+    title(!before && !photosOf(id).length ? 'Type it in' : !before || !before.checked_at ? (d.read_at ? 'Check it, then save' : 'Fill it in, then save') : stillMissing(before).length ? 'Finish this receipt' : 'Change this receipt'),
+    notice, readNote, missed, twice, photoBlock(id, true, !before?.checked_at && !d.read_at),
     h('div', { class: 'fields' }, f.store.label, f.date.label, f.total.label, useLine, f.extra.label),
-    h('h2', { class: 'itemhead' }, 'Items'), list, addItem, badNote,
+    h('h2', { class: 'itemhead' }, 'Items'), off, doubtBox, foldLine, list, addItem, badNote,
+    whose.el,
     h('div', { class: 'savebar' }, saveButton),
     h('div', { class: 'under' }, button('Finish later', 'link', close), deleteLink(id)));
+  decide();
   drawItems();
-  hints();
+  drawReadNote();
+  live(arrived);
   if (draftFor(id) && before && d.based_on !== before.revision) {
     if (d.sent.includes(before.revision)) rebase(d);
     else changedElsewhere();
@@ -447,7 +630,7 @@ function formScreen(id: string): HTMLElement {
 }
 
 /** "Delete this receipt", which asks once. */
-function deleteLink(id: string): HTMLElement {
+function deleteLink(id: string, label = 'Delete this receipt'): HTMLElement {
   const spot = h('div', { class: 'del' });
   const ask = () => spot.replaceChildren(h('div', { class: 'confirm', role: 'alert' },
     h('p', {}, photosOf(id).length ? 'Delete this receipt and its photos?' : 'Delete this receipt?'),
@@ -466,7 +649,7 @@ function deleteLink(id: string): HTMLElement {
         }
       }),
       button('Keep it', 'second', rest))));
-  const rest = () => spot.replaceChildren(button('Delete this receipt', 'link', () => {
+  const rest = () => spot.replaceChildren(button(label, 'link', () => {
     ask();
     spot.scrollIntoView({ block: 'nearest' });
   }));
@@ -480,18 +663,34 @@ function receiptScreen(id: string): HTMLElement {
   const r = receiptOf(id)!;
   const line = (name: string, cents: number | null, note = '', cls = '') =>
     h('li', { class: cls }, h('span', {}, name, note ? h('small', {}, note) : null), h('span', { class: 'n' }, cents === null ? 'No price' : formatMoney(cents)));
+  const items = itemsOf(id);
+  const s = settle(r, items);
+  const byItem = r.for === 'Split' && r.split_how === 'by_item';
+  const FOR = { Both: 'both', Sarah: 'Sarah', Michael: 'Michael' } as const;
   return h('div', { class: 'detail' },
-    title(r.store || 'No store name'), h('p', { class: 'sub1' }, longDay(r.date)), h('p', { class: 'big' }, formatMoney(r.total_cents ?? 0)),
+    title(r.store || 'No store name'), h('p', { class: 'sub1' }, r.date ? longDay(r.date) : 'No date'), h('p', { class: 'big' }, r.total_cents === null ? 'No total' : formatMoney(r.total_cents)),
+    r.total_cents !== null && r.for ? h('p', {}, h('b', {}, whoseLine(r)), ' ', h('span', { class: 'quiet' }, [r.paid_by ? r.paid_by + ' paid.' : '', owesLine(r.for, r.paid_by, s.owed)].filter(Boolean).join(' '))) : null,
     photoBlock(id, false),
     h('ul', { class: 'ditems' },
-      ...itemsOf(id).map((i) => line(i.description || 'Item', i.amount_cents, i.category)),
+      ...items.map((i) => line(i.description || 'Item', i.amount_cents, i.category + (byItem ? ', ' + FOR[i.for] : ''))),
       r.extra_cents ? line('Tax and tip', r.extra_cents) : null,
+      r.total_cents !== null && s.not_matched ? line(NOT_MATCHED, s.not_matched, 'The prices do not add up to the total') : null,
       line('Total', r.total_cents, '', 't')),
+    r.total_cents !== null ? h('details', { class: 'fold' }, h('summary', {}, 'Totals by category'),
+      h('ul', { class: 'ditems' }, ...categoryTotals(s).map((c) => line(c.category, c.cents))), h('p', { class: 'quiet' }, 'Tax and tip are included.')) : null,
     h('div', { class: 'acts' }, button('Change something', 'second', () => go('form', id, true)), deleteLink(id)));
+}
+
+/** "Michael $x, Sarah $y" or whose receipt it is. */
+function whoseLine(r: Receipt): string {
+  if (r.for !== 'Split') return r.for ? `${r.for}'s receipt` : '';
+  const s = settle(r, itemsOf(r.receipt_id));
+  return `Michael ${formatMoney(s.michael)}, Sarah ${formatMoney(s.sarah)}`;
 }
 
 function savedScreen(r: Receipt, unread: number): HTMLElement {
   const missing = stillMissing(r);
+  const s = settle(r, itemsOf(r.receipt_id));
   const photos = photosOf(r.receipt_id);
   const svg = 'http://www.w3.org/2000/svg';
   const tick = document.createElementNS(svg, 'svg');
@@ -513,9 +712,13 @@ function savedScreen(r: Receipt, unread: number): HTMLElement {
   live(say);
   return h('div', { class: 'saved' }, tick, title('Saved'),
     h('p', { class: 'big2' }, [r.store || 'No store name', r.total_cents === null ? '' : formatMoney(r.total_cents)].filter(Boolean).join(', ')),
-    missing.length ? h('p', { class: 'warn' }, `Still missing: ${missing.join(' and ')}. It says Needs finishing in the list until then, and counts in no total.`) : null,
+    r.total_cents !== null && r.for ? h('p', {}, whoseLine(r)) : null,
+    r.total_cents !== null && r.for && r.paid_by ? h('p', {}, `${r.paid_by} paid. ${owesLine(r.for, r.paid_by, s.owed)}`) : null,
+    !missing.length && s.not_matched ? h('p', { class: 'warn' }, `The prices do not add up yet, so ${formatMoney(s.not_matched)} is Not matched. It says Check prices in the list until they do. The total counts.`) : null,
+    missing.join() === 'who paid' ? h('p', { class: 'warn' }, 'Still missing: who paid. It says Who paid? in the list until then, and counts in no Who owes amount.') :
+    missing.length ? h('p', { class: 'warn' }, `Still missing: ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')}. It says Needs finishing in the list until then, and counts in no total.`) : null,
     unread ? h('p', { class: 'warn' }, `${unread === 1 ? 'One amount was' : unread + ' amounts were'} not a number and ${unread === 1 ? 'was' : 'were'} left empty.`) : null,
     where,
     button('Done', 'main', close), button('Add another', 'second', () => go('add', '', true)),
-    missing.length || unread ? button('Fill it in now', 'link', () => go('form', r.receipt_id, true)) : null);
+    button(missing.length || unread ? 'Fill it in now' : 'Change something', 'link', () => go('form', r.receipt_id, true)));
 }

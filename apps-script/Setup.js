@@ -120,7 +120,10 @@ function setSetting_(sheet, key, value) {
 // ---- the Sheet menu
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Receipt Logger').addItem('Set passcode', 'menuSetPasscode').addToUi();
+  SpreadsheetApp.getUi().createMenu('Receipt Logger')
+    .addItem('Set passcode', 'menuSetPasscode')
+    .addItem('Set reader key', 'menuSetReaderKey')
+    .addToUi();
 }
 
 /** Typed into a prompt, never into a cell. Setting a new one signs every phone and computer out. */
@@ -136,6 +139,23 @@ function menuSetPasscode() {
     problem = setPasscode_(answer.getResponseText());
     if (!problem) {
       ui.alert('The passcode is set. Tell it to each other in person, not in a message.');
+      return;
+    }
+  }
+}
+
+/** The Claude key, typed into a prompt and kept in Script Properties: never in a cell, never on the page. */
+function menuSetReaderKey() {
+  var ui = SpreadsheetApp.getUi();
+  var problem = '';
+  for (;;) {
+    var answer = ui.prompt('Set the reader key',
+      (problem ? problem + '\n\n' : '') + 'Paste the Claude API key that reads receipt photos. It is kept inside this script and is not shown again.\n\n' +
+      'Leave it empty to turn reading off. Receipts can always be typed in by hand.', ui.ButtonSet.OK_CANCEL);
+    if (answer.getSelectedButton() !== ui.Button.OK) return;
+    problem = setReaderKey_(answer.getResponseText());
+    if (!problem) {
+      ui.alert(readProp_(PROP_READER_KEY, '') ? 'The reader key is set. Keep the monthly spending limit at Anthropic.' : 'Reading photos is off.');
       return;
     }
   }

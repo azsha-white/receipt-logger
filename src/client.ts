@@ -6,7 +6,8 @@ import type { Item, PhotoEntry, Receipt, ReceiptInput } from './shared/receipts.
 
 const SESSION_KEY = 'receipt-logger.session';
 // In "npm run dev" the script is the real code over fakes (dev/fake-backend.ts). The build drops that branch.
-const URL_ = import.meta.env.DEV ? `${import.meta.env.BASE_URL}__fake` : APPS_SCRIPT_URL;
+// The page's own "?fake=mismatch" and so on picks what the fake reader answers.
+const URL_ = import.meta.env.DEV ? `${import.meta.env.BASE_URL}__fake${location.search}` : APPS_SCRIPT_URL;
 
 export const isSetUp = import.meta.env.DEV || isScriptUrl(APPS_SCRIPT_URL);
 
@@ -20,6 +21,7 @@ type Actions = {
   'photo.delete': [{ photo_id: string }, { receipt_deleted: boolean }];
   'receipt.save': [{ receipt: ReceiptInput; items: Item[]; based_on: string; revision: string }, { receipt: Receipt; items: SavedItem[] }];
   'receipt.delete': [{ receipt_id: string }, { deleted: boolean }];
+  'read': [{ receipt_id: string }, { receipt: Receipt; items: SavedItem[]; written: boolean; photos_sent: number; photos_left: number }];
 };
 
 /** A call that did not work. `message` is plain words that can be shown. */

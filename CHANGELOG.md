@@ -14,6 +14,18 @@ need the owner to redo setup.
   named and the receipt stays in the list as Needs finishing.
 - Items (with Undo), photos and whole receipts can be deleted. Photos go to the Drive trash.
 - Two phones at once: a save over someone else's change says so and loses no typing.
+- Photos are read: Claude Haiku fills in the form, and Claude Sonnet tries once more when the prices do not add up.
+  Up to 20 photos are read for one receipt; all are kept. The reader key stays in the script (**Receipt Logger → Set
+  reader key**, Part 8 of `docs/SETUP.md`). Without it, or when a photo cannot be read, the form opens to type in,
+  with the photo on screen.
+- Parts the reader was unsure of are marked. When one line explains why the items do not add up to the total, the
+  form offers to change it. Saving is never blocked: the printed total counts, and the rest shows as Not matched
+  with Check prices in the list.
+- Whose is it: Sarah, Michael or Split. A split shows both amounts, half and half to start, and either can be typed
+  in or split by item. Who paid is chosen from a list; a split starts with nobody chosen and still saves, saying
+  Who paid? in the list until then. The form and the receipt say who owes whom for it.
+- A receipt with the same store, date and total as another one is pointed out, with a way to throw it away.
+- A receipt now shows Not matched and its totals by category whenever its items do not add up to its total.
 
 ## v0.1.0 — 2026-10-11
 

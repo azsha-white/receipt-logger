@@ -62,6 +62,26 @@ The page at **https://azsha-white.github.io/receipt-logger/** shows the new URL 
 
 Share the Sheet as **Viewer**. Do **not** make the other person an **Editor**: an editor can open the script and read or change what protects the passcode. Adding and changing receipts is done on the page, which needs no sharing.
 
+## Part 8. Optional: let the page read photos (10 minutes)
+
+Without this the page works the same, and every receipt is typed in by hand. With it, a photo fills in the form: Claude Haiku reads it, and Claude Sonnet tries once more only when the prices do not add up. That costs about a cent a receipt.
+
+1. Go to **https://console.anthropic.com**, make an account that pays per use (a Claude Pro or Max subscription cannot be used for this), and add a card.
+2. Under **Limits**, set the monthly spending limit to **$5**. Anthropic stops answering above it, so the page can never spend more.
+3. Under **API keys**, make a key named "Receipt Logger" and copy it. It is shown once.
+4. In the Sheet click **Receipt Logger → Set reader key**, paste the key, and click OK. It is kept in the script only, never on the page or in the Sheet.
+5. On the page, add a photo of a receipt and tap **Read it**. **Pass:** after a few seconds the form is filled in and says what to check.
+
+To turn reading off, click **Set reader key** again and leave the box empty. The household can read 60 photos an hour (the **Settings** tab, `read_limit_per_hour`).
+
+Only real photos can show these, so please try each once and note what happened:
+
+- A clear receipt fills in store, date, total and the items, and says they all add up.
+- A long receipt in two photos is read as one.
+- A crumpled or dark photo marks what it was unsure of, or says it could not read it and leaves the form to type in.
+- No card number, phone number or name appears anywhere in the form or the Sheet.
+- The Anthropic console shows the spending, a few cents at most.
+
 ---
 
 ## First check on real devices: can the page reach the script?
@@ -115,4 +135,6 @@ This has not been tried yet. Keep the old Sheet until the new one has been check
 | "That passcode is not right" | A typing slip, or no passcode set yet | Try again, or set a new one (Part 4) |
 | "Too many tries. Please wait" | More than 10 wrong tries in 15 minutes | Wait as long as it says. Devices already in keep working |
 | "Google sent something the page could not read" | The script is not approved or not deployed as a web app | Repeat Part 3 steps 3 and 4, then `npm run gas:deploy` |
+| "We could not read that one" on every photo | No reader key, a wrong key, or the monthly limit reached | Redo Part 8 steps 3 and 4, or look at the limit in the Anthropic console. Typing by hand always works |
+| "Too many photos were read in the last hour" | More than 60 readings in an hour | Wait as long as it says, or type it in |
 | A message about a heading in a tab | Row 1 of that tab was changed | Change it back to what the message says. Sorting and filtering are fine; renaming or moving row 1 is not |

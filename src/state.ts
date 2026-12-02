@@ -2,7 +2,7 @@
 import { call, CallError, type ListData, type SavedItem } from './client.ts';
 import { browserStore, createQueue, type Waiting } from './queue.ts';
 import { fromBase64, readyToSend, toBase64 } from './files.ts';
-import { draftOf, isBlank, newDraft, sameTyping, toSave, type Draft } from './draft.ts';
+import { draftOf, fillFromReading, isBlank, newDraft, readingOf, sameTyping, toSave, type Draft } from './draft.ts';
 import { DEFAULT_CATEGORIES, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 
@@ -183,6 +183,103 @@ export function dropDraft(id: string) {
   writeDrafts();
 }
 
+// ---- reading a photo
+
+/** How a reading is going on this device. 'failed' carries words for the person. */
+export type ReadState = { phase: 'reading' | 'done' | 'failed'; text: string; left: number };
+const readings = new Map<string, ReadState>();
+export const readStateOf = (id: string) => readings.get(id);
+export const isReading = (id: string) => readings.get(id)?.phase === 'reading';
+
+const PHOTO_WAIT_MS = 30_000;
+const READ_WAIT_MS = 150_000;
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/** True once no photo of this receipt is still on its way to Drive. */
+function photosArrived(id: string): Promise<boolean> {
+  const waiting = () => photosOf(id).some((p) => p.state === 'sending' || p.state === 'failed');
+  if (!waiting()) return Promise.resolve(true);
+  queue.kick();
+  return new Promise((done) => {
+    const end = (ok: boolean) => { stop(); clearTimeout(timer); done(ok); };
+    const stop = onChange(() => { if (!waiting()) end(true); });
+    const timer = setTimeout(() => end(false), PHOTO_WAIT_MS);
+  });
+}
+
+/** Read the photos of a receipt. It goes on when the screen is closed; the result waits in the list. */
+export async function readReceipt(id: string): Promise<void> {
+  if (isReading(id)) return;
+  const set = (phase: ReadState['phase'], text = '', left = 0) => { readings.set(id, { phase, text, left }); announce(); };
+  set('reading');
+  if (!(await photosArrived(id))) return set('failed', 'The photo is still on its way to your Google Drive, so it could not be read yet. Type it in, or try again in a moment.');
+  const old = untouched(id);
+  const revision = receiptOf(id)?.revision;
+  try {
+    const reply = await Promise.race([
+      call('read', { receipt_id: id }),
+      pause(READ_WAIT_MS).then((): never => { throw new Error('Reading is taking too long. Type it in, or try again.'); }),
+    ]);
+    const now = receiptOf(id);
+    // Saved or deleted here while it was being read: what is here is newer than this answer.
+    if (!now || now.revision !== revision || now.checked_at) return set('done');
+    changes++;
+    S.receipts = [...S.receipts.filter((r) => r.receipt_id !== id), reply.receipt];
+    S.items = [...S.items.filter((i) => i.receipt_id !== id), ...reply.items];
+    takeReading(id, old);
+    set('done', '', reply.photos_left);
+  } catch (err) {
+    const code = err instanceof CallError ? err.code : '';
+    if (code === 'SIGN_IN') {
+      readings.delete(id);
+      return announce();
+    }
+    const r = receiptOf(id);
+    if (code === 'READER_FAILED' || code === 'READER_OFF') {
+      if (r && !readingOf(r)) r.reading = code === 'READER_OFF' ? 'off' : 'failed';
+      return set('failed', code === 'READER_OFF'
+        ? 'Reading photos is not set up yet. Please type it in.'
+        : 'We could not read that one. Please type in what you see.');
+    }
+    if (code === 'RATE_LIMITED' && err instanceof CallError) {
+      const minutes = Math.max(1, Math.ceil(err.seconds / 60));
+      return set('failed', `Too many photos were read in the last hour. Type it in, or try again in ${minutes === 1 ? '1 minute' : minutes + ' minutes'}.`);
+    }
+    // Being read already, saved or deleted elsewhere, or only the answer was lost: the list knows.
+    const before = r ? readingOf(r) : '';
+    for (let n = 0; n < (code === 'READING' ? 30 : 1); n++) {
+      if (code === 'READING') await pause(4000);
+      await refreshAfresh();
+      const now = receiptOf(id);
+      if (!now || now.checked_at || readingOf(now) !== before) {
+        takeReading(id, old);
+        return set('done');
+      }
+      if (now.reading === 'failed' && code === 'READING') break;
+    }
+    set('failed', code === 'READING' || code === 'BAD_REQUEST' ? 'We could not read that one. Please type in what you see.' : (err instanceof Error ? err.message : '') || 'We could not read that one.');
+  }
+}
+
+/** Put a new reading into typing that is under way on this device. */
+function takeReading(id: string, old: Draft) {
+  const r = receiptOf(id);
+  const d = draftFor(id);
+  if (!r || !d || r.checked_at || !readingOf(r) || d.read_at === readingOf(r)) return;
+  fillFromReading(d, old, draftOf(r, itemsOf(id)));
+  if (sameTyping(d, untouched(id))) delete drafts[id];
+  writeDrafts();
+}
+/** A reading that finished while this device was not looking. */
+export const catchUp = (id: string) => takeReading(id, newDraft(id, 'photo', ''));
+
+/** Only photos so far: nothing read, typed or saved. */
+export function isUnread(r: Row): boolean {
+  if (!r.photos.length || (r.draft && !isBlank(r.draft))) return false;
+  const x = r.receipt;
+  return !x || !(x.checked_at || x.reading || x.store || x.date || x.total_cents !== null || x.extra_cents !== null || x.unreadable || itemsOf(r.id).length);
+}
+
 // ---- save and delete
 
 const lastSent = new Map<string, { body: string; revision: string }>();
@@ -203,7 +300,9 @@ async function sendDraft(d: Draft) {
 export function rebase(d: Draft) {
   const r = receiptOf(d.receipt_id);
   d.based_on = r ? r.revision : '';
-  if (r) d.rest = untouched(d.receipt_id).rest;
+  if (!r) return;
+  const there = untouched(d.receipt_id).rest;
+  d.rest = d.rest.for || d.rest.paid_by ? { ...d.rest, source: there.source } : there;
 }
 
 export async function saveDraft(d: Draft): Promise<Receipt> {
@@ -225,6 +324,7 @@ export async function saveDraft(d: Draft): Promise<Receipt> {
   S.items = [...S.items.filter((i) => i.receipt_id !== receipt.receipt_id), ...items];
   lastSent.delete(receipt.receipt_id);
   dropDraft(receipt.receipt_id);
+  if (!isReading(receipt.receipt_id)) readings.delete(receipt.receipt_id);
   announce();
   return receipt;
 }
@@ -238,6 +338,7 @@ export async function deleteReceipt(id: string): Promise<void> {
     for (const w of mine) await queue.remove(w.photo_id);
     forget(id);
     dropDraft(id);
+    readings.delete(id);
   } finally {
     queue.release(id);
   }

@@ -133,11 +133,15 @@ function actionList_() {
     paid_back: t.paidBack.rows.filter(function (r) { return readText(r[0]); }).map(function (r) {
       return { batch_id: readText(r[0]), receipt_id: readText(r[1]), amount_cents: readMoneyCell(r[2]).cents || 0, date: isDate_(r[3]) ? t.dayOf(r[3]) : readText(r[3]) };
     }),
-    categories: openTab_(t.ss, TAB_CATEGORIES).rows
-      .filter(function (r) { return readText(r[0]) && readText(r[0]) !== NOT_MATCHED && r[2] !== false; })
-      .map(function (r) { return readText(r[0]); }),
+    categories: categoryNames_(t.ss),
     sheet_url: t.ss.getUrl()
   };
+}
+
+function categoryNames_(ss) {
+  return openTab_(ss, TAB_CATEGORIES).rows
+    .filter(function (r) { return readText(r[0]) && readText(r[0]) !== NOT_MATCHED && r[2] !== false; })
+    .map(function (r) { return readText(r[0]); });
 }
 
 /** An item as the page knows it. Whether its price cell can be read is told on the receipt. */
