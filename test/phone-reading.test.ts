@@ -1,7 +1,7 @@
 // Reading on the phone, the rules part (src/phone-reading.ts), on recorded text. The OCR itself runs only in a browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { amountAtEnd, moneyStyleOf, qtyNote, readLines, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
+import { amountAtEnd, moneyStyleOf, qtyNote, readLines, readsLikeSubtotal, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
 import { judged, UNCLEAR_BELOW } from '../src/confidence.ts';
 import { cleanReading, readingAddsUp } from '../src/shared/receipts.js';
 
@@ -153,7 +153,16 @@ test('items round (batch 1 + 3): borders around a line, a subtotal read as an it
   // No subtotal line was read and the last "item" is the sum of the others: it was the subtotal.
   const lego = readLines(L('LEGO STORE\nSHIPWRECK HIDEOUT 29.99\nBRICK BOX 10.00\nSUBTO 1g 39.99\nSales Tax 3.30\nTOTAL 43.29'), CATS, TODAY);
   assert.deepEqual(lego.items.map((i) => i.amount_cents), [2999, 1000]);
-  // ...but with a subtotal line read, an item that happens to equal the others stays.
+  // Gate L15: never dropped for its price alone. Every item stays, exactly as printed.
+  const lattes = readLines(L('CORNER CAFE\nLATTE 4.50\nLATTE 4.50\nTOTAL 9.00'), CATS, TODAY);
+  assert.deepEqual(lattes.items.map((i) => [i.description, i.amount_cents]), [['LATTE', 450], ['LATTE', 450]]);
+  const bb = readLines(L('FARM STAND\nBREAD 3.00\nBUTTER 3.00\nTOTAL 6.00'), CATS, TODAY);
+  assert.deepEqual(bb.items.map((i) => i.description), ['BREAD', 'BUTTER']);
+  const tea = readLines(L('CAFE\nTEA 1.00\nSCONE 1.00\nSANDWICH 2.00\nTOTAL 4.00'), CATS, TODAY);
+  assert.deepEqual(tea.items.map((i) => i.description), ['TEA', 'SCONE', 'SANDWICH']);
+  for (const n of ['SUBTO 1g', 'Subtctal', 'T0TAL', 'SUBTTL']) assert.equal(readsLikeSubtotal(n), true, n);
+  for (const n of ['LATTE', 'BUTTER', 'COTTON', 'SANDWICH', 'SUB SANDWICH', 'TOTE BAG']) assert.equal(readsLikeSubtotal(n), false, n);
+  // ...and with a subtotal line read, an item that happens to equal the others stays.
   const three = readLines(L('CAFE\nTEA 1.00\nSCONE 1.00\nSANDWICH 2.00\nSUBTOTAL 4.00\nTOTAL 4.00'), CATS, TODAY);
   assert.equal(three.items.length, 3);
   // "BEEF @ 1.49" indented under the pizza is already in its price.

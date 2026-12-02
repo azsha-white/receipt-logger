@@ -226,6 +226,21 @@ export function categoryFor(text: string, categories: readonly string[]): string
 
 // ---- items
 
+/** A name the OCR made of SUBTOTAL or TOTAL: "SUBTO 1g", "Subtctal", "T0TAL". LATTE, BUTTER and SUB SANDWICH are not. */
+const near = (a: string, b: string) => {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]!;
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]!; d[j] = Math.min(d[j]! + 1, d[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return d[b.length]!;
+};
+export function readsLikeSubtotal(name: string): boolean {
+  const w = (name.toUpperCase().replace(/0/g, 'O').match(/[A-Z]+/g) ?? []).join('').slice(0, 8);
+  return w.length >= 4 && ['SUBTOTAL', 'SUBTOT', 'SUBTTL', 'TOTAL'].some((t) => near(w, t) <= Math.floor(t.length / 3));
+}
+
 /** A count or weight line with no name of its own: "4 @ 0.19", "2 x 1.99  3.98", "1.25 lb @ 2.99/lb". */
 const UNITS = /\b(?:lbs?|kg|g|oz|ea|each|pcs?)\b|[xX](?=\s*\d)/gi;
 export const qtyNote = (text: string) =>
@@ -400,12 +415,12 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     last = { item, x: line.x };
   }
 
-  // The subtotal read as an item ("SUBTO 1g 39.99"): no subtotal line was read and the last item is the sum of all
-  // the ones above it.
+  // The subtotal read as an item ("SUBTO 1g 39.99"): its name reads like SUBTOTAL or TOTAL, no subtotal line was read
+  // and it is the sum of the items above. Never dropped for its price alone: two LATTE 4.50 are two items (gate L15).
   const lastItem = items.at(-1);
   if (lastItem && items.length >= 2 && subAt < 0) {
     const above = items.slice(0, -1).reduce((n, it) => n + it.amount_cents, 0);
-    if (above === lastItem.amount_cents && (items.length >= 3 || /s\W?u?\W?b|t\W?o?\W?t|ttl/i.test(lastItem.description))) items.pop();
+    if (above === lastItem.amount_cents && readsLikeSubtotal(lastItem.description)) items.pop();
   }
   const firstPrice = amounts.findIndex(Boolean);
   let date: string | null = null;
