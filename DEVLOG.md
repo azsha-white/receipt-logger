@@ -9,7 +9,7 @@ Newest entry on top. One entry per finished feature or session.
 **State now**
 - Observed: `npm test` 127 of 127; typecheck and build clean; dist has no fake backend and no Google Fonts.
 - Observed (reader2 `drive.mjs`, new `?fake=refused` mode): 47 of 47. A refused key reads the photo on the phone, says nothing about not reading it, and the next photo does not ask Claude. `built.mjs`: 15 of 15, Figtree loaded from this site, no request to any other address.
-- Observed (slice2 `drive.mjs`, Date locators fixed to `#fdate`): 166 of 170; the Who paid block passes at 390 and 1280. The 4 FAILs (2.3 nokey at both widths, now read on the phone; 2.5 and 14 at 390 only) are in parts this round did not touch; not looked into.
+- Observed (slice2 `drive.mjs`): 170 of 170 at 390 and 1280, Who paid block included. Four checks were stale, none a regression: Date matched three fields since slice 3 (now `#fdate`); 2.3 nokey expected "Reading photos is not set up yet.", gone since the owner decision of 2026-12-01 (no key: the phone reads it; the drive's striped picture has no words, so it now expects We could not read that one, Reading failed); 2.5 and 14 at 390 took the first match, the home page's own Categories copy hidden on phones since slice 3, and now look inside the open receipt.
 
 **Shape**
 - `src/reader-pick.ts`: pure `firstReader` / `afterClaude`. Any Claude failure except sign-in, network and bad request falls back to the phone; READER_OFF and READER_UNAVAILABLE stop asking Claude for the session.
