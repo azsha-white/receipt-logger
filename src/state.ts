@@ -6,6 +6,7 @@ import { draftOf, fillFromReading, isBlank, newDraft, readingOf, sameTyping, toS
 import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
+import { afterClaude, firstReader } from './reader-pick.ts';
 
 export const S: ListData & { loaded: boolean; problem: string } =
   { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', reader: undefined, loaded: false, problem: '' };
@@ -199,6 +200,8 @@ export function dropDraft(id: string) {
 /** How a reading is going on this device. 'failed' carries words for the person. */
 export type ReadState = { phase: 'reading' | 'done' | 'failed'; text: string; left: number };
 const readings = new Map<string, ReadState>();
+/** Claude said no key or a refused key on this device: until the page is opened again, the phone reads. */
+let claudeRefused = false;
 export const readStateOf = (id: string) => readings.get(id);
 export const isReading = (id: string) => readings.get(id)?.phase === 'reading';
 
@@ -231,13 +234,15 @@ export async function readReceipt(id: string): Promise<void> {
   const tooLong = (ms: number) => pause(ms).then((): never => { throw new Error('Reading is taking too long. Type it in, or try again.'); });
   try {
     let reply: Awaited<ReturnType<typeof readOnPhone>> | undefined;
-    if (S.reader !== 'phone') {
-      // Claude, in the script. Without a key it says READER_OFF, and this phone reads it instead.
+    if (firstReader(S.reader, claudeRefused) === 'claude') {
+      // Claude, in the script. When it cannot read this one (no key, key refused, limit reached, down, too slow),
+      // this phone reads it instead; with no key or a refused key, the phone reads every photo after it too.
       reply = await Promise.race([call('read', { receipt_id: id }), tooLong(READ_WAIT_MS)]).catch((err: unknown) => {
-        if (err instanceof CallError && err.code === 'READER_OFF') return undefined;
-        throw err;
+        const next = afterClaude(err instanceof CallError ? err.code : '');
+        if (!next.now) throw err;
+        if (next.stop) claudeRefused = true;
+        return undefined;
       });
-      if (!reply) S.reader = 'phone';
     }
     reply ??= await Promise.race([readOnPhone(id, revision ?? ''), tooLong(PHONE_WAIT_MS)]);
     const now = receiptOf(id);
@@ -258,10 +263,6 @@ export async function readReceipt(id: string): Promise<void> {
     if (code === 'READER_FAILED') {
       if (r && !readingOf(r)) r.reading = 'failed';
       return set('failed', 'We could not read that one. Please type in what you see.');
-    }
-    if (code === 'RATE_LIMITED' && err instanceof CallError) {
-      const minutes = Math.max(1, Math.ceil(err.seconds / 60));
-      return set('failed', `Too many photos were read in the last hour. Type it in, or try again in ${minutes === 1 ? '1 minute' : minutes + ' minutes'}.`);
     }
     // Being read already, saved or deleted elsewhere, or only the answer was lost: the list knows.
     const before = r ? readingOf(r) : '';

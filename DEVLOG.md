@@ -4,6 +4,21 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-01 — One-page app: Auditor fixes M1, L1, L2, L8, L9 (branch `one-page`, not released)
+
+**State now**
+- Observed: `npm test` 127 of 127; typecheck and build clean; dist has no fake backend and no Google Fonts.
+- Observed (reader2 `drive.mjs`, new `?fake=refused` mode): 47 of 47. A refused key reads the photo on the phone, says nothing about not reading it, and the next photo does not ask Claude. `built.mjs`: 15 of 15, Figtree loaded from this site, no request to any other address.
+- Observed (slice2 `drive.mjs`, Date locators fixed to `#fdate`): 166 of 170; the Who paid block passes at 390 and 1280. The 4 FAILs (2.3 nokey at both widths, now read on the phone; 2.5 and 14 at 390 only) are in parts this round did not touch; not looked into.
+
+**Shape**
+- `src/reader-pick.ts`: pure `firstReader` / `afterClaude`. Any Claude failure except sign-in, network and bad request falls back to the phone; READER_OFF and READER_UNAVAILABLE stop asking Claude for the session.
+- `Reader.js`: `keyRefused_` (401, 402, 403, and 400/429 billing or spend-limit errors) is not retried, gives the hourly slot back and fails READER_UNAVAILABLE. `readLimit_` falls back to 60 for blank, zero, negative or non-numbers.
+- `receipts.js`: `splitOff`, status Check split, `settle` clamps Michael's part to 0..total. The form keeps the typed number and says what it counts as.
+- `@fontsource/figtree` (OFL) imported in `main.ts`; CSP `font-src 'self'`.
+
+---
+
 # 2026-12-01 — One-page app: Tibia on the page (branch `one-page`, not released)
 
 Owner approved the Tibia paper-cut drawings for the public page. Web copies come only from `.forge/graphics-designer/tibia/s3-paper` (never refs or tries, which hold private photos and drafts).

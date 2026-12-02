@@ -8,6 +8,7 @@ import {
   readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
 } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
+import { afterClaude, firstReader } from '../src/reader-pick.ts';
 import type { Receipt } from '../src/shared/receipts.js';
 
 test('only a deployed script address counts as set up', () => {
@@ -200,6 +201,40 @@ test('2.1 who paid starts as the person whose receipt it is; a split starts empt
   assert.deepEqual(stillMissing({ ...READ, ...toSave(withTotal('10')).receipt, for: 'Split', paid_by: '', checked_at: 'x' }), ['who paid']);
 });
 
+test('L9 Save waits for who paid and nothing else: not prices that do not add up, a missing total, date or store', () => {
+  const d = withTotal('10');
+  d.items = [{ ...blankItem([]), description: 'a', amount: '3' }];
+  pickWhose(d, 'Split');
+  assert.equal(needsPayer(d), true, 'Save asks who paid first');
+  pickPayer(d, 'Michael');
+  assert.notEqual(moneyOf(d).diff, 0, 'the prices do not add up');
+  assert.equal(needsPayer(d), false, 'and Save goes ahead anyway');
+  const empty = newDraft(ID, 'photo', '');
+  pickWhose(empty, 'Sarah');
+  assert.deepEqual([empty.total, empty.store, empty.date, needsPayer(empty)], ['', '', '', false], 'no total, store or date: still saves');
+  const sheetRow = draftOf({ ...READ, for: 'Split', paid_by: '' }, []);
+  assert.equal(needsPayer(sheetRow), true, 'a row from the Sheet with Who paid empty asks too');
+  pickPayer(sheetRow, 'Sarah');
+  assert.equal(toSave(sheetRow).receipt.paid_by, 'Sarah');
+});
+
+test('M1 which reader reads a photo: no key, a key that works, a key that fails', () => {
+  // No key: the list says phone, or Claude answers READER_OFF once and the phone reads this one and every one after.
+  assert.equal(firstReader('phone', false), 'phone');
+  assert.deepEqual(afterClaude('READER_OFF'), { now: 'phone', stop: true });
+  assert.equal(firstReader('claude', true), 'phone');
+  // A key that works: Claude, and nothing else is asked.
+  assert.equal(firstReader('claude', false), 'claude');
+  assert.equal(firstReader(undefined, false), 'claude');
+  // A key that fails: refused (wrong, revoked, out of credit) moves this device to the phone; anything else falls back for this photo only.
+  assert.deepEqual(afterClaude('READER_UNAVAILABLE'), { now: 'phone', stop: true });
+  for (const code of ['READER_FAILED', 'RATE_LIMITED', 'INTERNAL', 'NOT_JSON', 'BAD_ENVELOPE', '']) {
+    assert.deepEqual(afterClaude(code), { now: 'phone', stop: false }, code || 'no answer in time');
+  }
+  // Not about reading: the phone cannot help.
+  for (const code of ['SIGN_IN', 'NOT_FOUND', 'BAD_REQUEST', 'READING', 'NETWORK']) assert.deepEqual(afterClaude(code), { now: null, stop: false }, code);
+});
+
 test('which reader filled it in: Claude, this phone, or none', () => {
   const by = (reading: string) => [readBy({ ...READ, reading }), readStatus({ ...READ, reading }), readingOf({ ...READ, reading }) !== ''];
   assert.deepEqual(by('ok'), ['claude', 'ok', true]);
@@ -220,14 +255,14 @@ test('2.7 a split: both amounts, typing one changes the other, the odd cent is M
   assert.deepEqual([parts(), d.rest.split_how, d.rest.michael_cents], [[751, 250], 'amount', 751]);
   assert.equal(typePart(d, 'Michael', '10.01'), true);
   assert.deepEqual(parts(), [1001, 0]);
-  for (const bad of ['10.02', '-1', 'ten', '']) {
+  for (const bad of ['ten', '']) {
     assert.equal(typePart(d, 'Michael', bad), false);
-    assert.deepEqual([parts(), d.rest.split_how], [[501, 500], 'even']);
+    assert.deepEqual([parts(), d.rest.split_how], [[501, 500], 'even'], 'not an amount: half and half');
   }
   typePart(d, 'Michael', '9');
   d.total = '8';
   assert.equal(partTooBig(d), true);
-  assert.deepEqual(parts(), [400, 400]);
+  assert.deepEqual(parts(), [800, 0], 'counts as the nearest end, never half and half');
   assert.deepEqual(toSave({ ...d, rest: { ...d.rest, for: 'Sarah' } }).receipt.michael_cents, null);
 });
 

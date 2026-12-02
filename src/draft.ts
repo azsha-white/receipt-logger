@@ -142,13 +142,20 @@ export function backToEven(d: Draft): void {
   d.items.forEach((i) => { i.for = 'Both'; });
 }
 /** One person's part, typed. False when it cannot be: then it is half and half again. */
+/**
+ * One part of a split typed in. False when it is not an amount (half and half again) or is outside 0..total:
+ * then it is kept as typed, counts as the nearest end, and the receipt says Check split, as the script does.
+ */
 export function typePart(d: Draft, who: Exclude<Payer, ''>, text: string): boolean {
   const T = parseMoney(d.total);
   const v = parseMoney(text);
-  const ok = T !== null && v !== null && v >= Math.min(0, T) && v <= Math.max(0, T);
   d.items.forEach((i) => { i.for = 'Both'; });
-  Object.assign(d.rest, ok ? { split_how: 'amount', michael_cents: who === 'Michael' ? v : T - v } : { split_how: 'even', michael_cents: null });
-  return ok;
+  if (T === null || v === null) {
+    Object.assign(d.rest, { split_how: 'even', michael_cents: null });
+    return false;
+  }
+  Object.assign(d.rest, { split_how: 'amount', michael_cents: who === 'Michael' ? v : T - v });
+  return !partTooBig(d);
 }
 export function giveItem(d: Draft, it: DraftItem, who: DraftItem['for']): void {
   it.for = who;

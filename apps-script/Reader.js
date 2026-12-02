@@ -37,7 +37,7 @@ function actionRead_(p) {
       fail_('READER_OFF', 'Reading photos is not set up yet.');
     }
     var now = Date.now();
-    var limit = Number(t.settings.read_limit_per_hour);
+    var limit = readLimit_(t.settings);
     var reads = readProp_(PROP_READS, []).filter(function (at) { return at > now - READ_WINDOW_MS && at <= now; });
     if (reads.length >= limit) {
       fail_('RATE_LIMITED', 'Too many photos were read in the last hour.', { seconds: Math.max(1, Math.ceil((reads[0] + READ_WINDOW_MS - now) / 1000)) });
@@ -45,6 +45,7 @@ function actionRead_(p) {
     writeProp_(PROP_READS, reads.concat([now]));
     cache.put(busyKey, '1', READING_SECONDS);
     return {
+      at: now,
       revision: found.receipt.revision,
       models: [readText(t.settings.reader_model), readText(t.settings.reader_retry_model)],
       categories: categoryNames_(t.ss),
@@ -59,11 +60,16 @@ function actionRead_(p) {
   // 2. Drive and Claude, with no lock held.
   try {
     var best = null;
+    var refused = false;
     var sent = 0;
     try {
       var images = readImages_(start.photos);
       sent = images.length;
-      if (sent) best = readImagesWith_(key, start, images);
+      if (sent) {
+        var got = readImagesWith_(key, start, images);
+        best = got.best;
+        refused = got.refused;
+      }
     } catch (err) {
       console.error('Reading failed: ' + (err && err.message ? err.message : err));
     }
@@ -74,12 +80,15 @@ function actionRead_(p) {
       var t = openTabs_();
       var found = findReceipt_(t, p.receipt_id);
       if (!found) fail_('NOT_FOUND', 'This receipt was deleted on the other device.');
+      if (refused) giveBackRead_(start.at); // nothing was read, so it does not count against the hour
       var open = !found.receipt.checked_at && found.receipt.revision === start.revision;
       if (open && best) writeReading_(t, found, best, status);
       else if (open && neverFilled(found.receipt, itemsOf_(t, p.receipt_id))) markReading_(t, found, status);
       var after = findReceipt_(t, p.receipt_id);
       return { receipt: after.receipt, items: itemsOf_(t, p.receipt_id).map(publicItem_), written: open && !!best, photos_sent: sent, photos_left: start.photos.length - sent };
     });
+    // The page reads it on the phone instead, and stops asking Claude until it is opened again.
+    if (refused) fail_('READER_UNAVAILABLE', 'Claude cannot read photos now: the reader key was refused or its spending limit is reached.');
     if (!best) fail_('READER_FAILED', 'The photo could not be read.');
     return result;
   } finally {
@@ -134,20 +143,53 @@ function readImages_(photos) {
   return out;
 }
 
-/** The first model, then once the second when the answer is missing, cut off, refused or does not add up. */
+/**
+ * The first model, then once the second when the answer is missing, cut off, refused or does not add up.
+ * No second try when the key itself was refused: that answer is the same for every model.
+ */
 function readImagesWith_(key, start, images) {
   var best = null;
+  var refused = false;
   start.models.some(function (model) {
     var reading = null;
     try {
       reading = askReader_(key, readerRequest_(model, images, start.categories, start.today), start);
     } catch (err) {
       console.error('Reader ' + model + ': ' + (err && err.message ? err.message : err));
+      refused = !!(err && err.refused);
     }
     best = betterReading(best, reading);
-    return !!reading && readingAddsUp(reading);
+    return refused || (!!reading && readingAddsUp(reading));
   });
-  return best;
+  return { best: best, refused: refused };
+}
+
+/**
+ * True for an answer no retry can change: the key is wrong or revoked (401, 403), or the account is out of
+ * credit or at its spending limit (402, or 400 and 429 that say so). Overloaded, 500s and timeouts are worth a second try.
+ */
+function keyRefused_(code, text) {
+  if (code === 401 || code === 402 || code === 403) return true;
+  if (code !== 400 && code !== 429) return false;
+  var e = {};
+  try { e = (JSON.parse(text) || {}).error || {}; } catch (_) { e = {}; }
+  return e.type === 'billing_error' || /credit balance|spend(ing)? limit|usage limit|billing/i.test(String(e.message || ''));
+}
+
+/** Readings allowed per hour. Blank, not a number or below 1 gives the default, so the limit is never off. */
+function readLimit_(settings) {
+  var n = Math.floor(Number(settings.read_limit_per_hour));
+  if (isFinite(n) && n >= 1) return n;
+  return DEFAULT_SETTINGS.filter(function (s) { return s[0] === 'read_limit_per_hour'; })[0][1];
+}
+
+/** Under the lock. Takes one reading started at this time out of the hour's count. */
+function giveBackRead_(at) {
+  var reads = readProp_(PROP_READS, []);
+  var i = reads.indexOf(at);
+  if (i < 0) return;
+  reads.splice(i, 1);
+  writeProp_(PROP_READS, reads);
 }
 
 /** One call. Null when there is nothing to use in the answer. */
@@ -159,7 +201,12 @@ function askReader_(key, request, start) {
     payload: JSON.stringify(request),
     muteHttpExceptions: true
   });
-  if (resp.getResponseCode() !== 200) throw new Error('HTTP ' + resp.getResponseCode());
+  var code = resp.getResponseCode();
+  if (code !== 200) {
+    var err = new Error('HTTP ' + code);
+    err.refused = keyRefused_(code, resp.getContentText());
+    throw err;
+  }
   var body = JSON.parse(resp.getContentText());
   if (body.stop_reason !== 'end_turn') throw new Error('stopped with ' + body.stop_reason);
   var text = body.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');

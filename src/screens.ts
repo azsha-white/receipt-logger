@@ -15,7 +15,7 @@ import {
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
 import { pose, tibia, topBanner } from './art.ts';
-import { categoryTotals, findDuplicate, formatMoney, isDay, MAX_READ_PHOTOS, NOT_MATCHED, owedOf, settle, statusOf, type Receipt } from './shared/receipts.js';
+import { categoryTotals, findDuplicate, formatMoney, isDay, MAX_READ_PHOTOS, NOT_MATCHED, owedOf, settle, splitOff, statusOf, type Receipt } from './shared/receipts.js';
 
 const app = document.getElementById('app')!;
 const sheet = document.getElementById('sheet') as HTMLDialogElement;
@@ -162,7 +162,8 @@ function lockScreen(): HTMLElement {
 const needsFinishing = (r: Row) => !r.receipt || stillMissing(r.receipt).length > 0;
 /** Only who paid is missing: the list asks just that. */
 const onlyPayer = (r: Row) => !!r.receipt && stillMissing(r.receipt).join() === 'who paid';
-const pricesOff = (r: Row) => !!r.receipt && statusOf(r.receipt, itemsOf(r.id)) === 'Check prices';
+/** Check split or Check prices: saved and counted, but something to look at. */
+const checkChip = (status: string) => (status === 'Check split' || status === 'Check prices' ? h('span', { class: 'chip' }, status) : null);
 
 function notSaved(photos: readonly ShownPhoto[]): string {
   const big = photos.filter((p) => p.state === 'too big').length;
@@ -323,14 +324,15 @@ function gridOf(list: Counted[], [a, b]: [string, string], byId: Map<string, Row
 
 function gridRow(c: Counted, p: Person, row: Row | undefined): HTMLElement {
   const r = c.receipt;
-  const off = c.s.not_matched !== 0;
+  const status = statusOf(r, itemsOf(r.receipt_id));
+  const off = status === 'Check split' || status === 'Check prices';
   const open = () => go(row?.draft || off ? 'form' : 'receipt', r.receipt_id);
   const notes = [row ? notSaved(row.photos) : '', isReading(r.receipt_id) ? 'Reading it…' : '', row?.draft ? 'Typing not saved yet' : ''].filter(Boolean).join('. ');
   return h('tr', { class: 'row', onclick: open },
     h('td', {}, dateOf(r.date)),
     h('td', {},
       h('button', { type: 'button', class: 'rowbtn', onclick: (e: Event) => { e.stopPropagation(); open(); } },
-        r.store || 'No store name', off ? h('span', { class: 'chip' }, 'Check prices') : null),
+        r.store || 'No store name', checkChip(status)),
       notes ? h('small', {}, notes) : null),
     h('td', {}, whoChip(r)),
     p === 'Both' ? h('td', { class: 'n wide' }, c.s.michael ? formatMoney(c.s.michael) : '') : null,
@@ -421,7 +423,8 @@ function drawFoot() {
 
 function rowOf(r: Row): HTMLElement {
   const reading = needsFinishing(r) && isReading(r.id);
-  const open = () => go(reading && !r.draft ? 'reading' : isUnread(r) ? 'photos' : r.draft || needsFinishing(r) || pricesOff(r) ? 'form' : 'receipt', r.id);
+  const check = checkChip(r.receipt ? statusOf(r.receipt, itemsOf(r.id)) : '');
+  const open = () => go(reading && !r.draft ? 'reading' : isUnread(r) ? 'photos' : r.draft || needsFinishing(r) || check ? 'form' : 'receipt', r.id);
   const date = r.draft?.date || r.receipt?.date || '';
   const store = r.draft?.store.trim() || r.receipt?.store || (needsFinishing(r) ? 'Not finished yet' : 'No store name');
   const unsaved = notSaved(r.photos);
@@ -434,7 +437,7 @@ function rowOf(r: Row): HTMLElement {
     h('td', {}, date ? shortDay(date) : h('span', { class: 'quiet' }, 'No date')),
     h('td', {},
       h('button', { type: 'button', class: 'rowbtn', onclick: (e: Event) => { e.stopPropagation(); open(); } },
-        store, onlyPayer(r) ? h('span', { class: 'chip' }, 'Who paid?') : needsFinishing(r) ? h('span', { class: 'chip' }, 'Needs finishing') : pricesOff(r) ? h('span', { class: 'chip' }, 'Check prices') : null),
+        store, onlyPayer(r) ? h('span', { class: 'chip' }, 'Who paid?') : needsFinishing(r) ? h('span', { class: 'chip' }, 'Needs finishing') : check),
       notes ? h('small', {}, notes) : null),
     h('td', { class: 'n' }, r.receipt && r.receipt.total_cents !== null ? formatMoney(r.receipt.total_cents) : ''));
 }
@@ -961,6 +964,7 @@ function savedScreen(r: Receipt, unread: number): HTMLElement {
     h('p', { class: 'big2' }, [r.store || 'No store name', r.total_cents === null ? '' : formatMoney(r.total_cents)].filter(Boolean).join(', ')),
     r.total_cents !== null && r.for ? h('p', {}, whoseLine(r)) : null,
     r.total_cents !== null && r.for && r.paid_by ? h('p', {}, `${r.paid_by} paid. ${owesLine(r.for, r.paid_by, s.owed)}`) : null,
+    !missing.length && splitOff(r) ? h('p', { class: 'warn' }, `The split is not between ${formatMoney(Math.min(0, r.total_cents ?? 0))} and ${formatMoney(Math.max(0, r.total_cents ?? 0))}, so Michael's part counts as ${formatMoney(s.michael)}. It says Check split in the list until it is fixed.`) : null,
     !missing.length && s.not_matched ? h('p', { class: 'warn' }, `The prices do not add up yet, so ${formatMoney(s.not_matched)} is Not matched. It says Check prices in the list until they do. The total counts.`) : null,
     missing.join() === 'who paid' ? h('p', { class: 'warn' }, 'Still missing: who paid. It says Who paid? in the list until then, and counts in no Who owes amount.') :
     missing.length ? h('p', { class: 'warn' }, `Still missing: ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')}. It says Needs finishing in the list until then, and counts in no total.`) : null,

@@ -1,3 +1,8 @@
+// Figtree from this page's own files (OFL), so loading the page asks nothing of any other address.
+import '@fontsource/figtree/400.css';
+import '@fontsource/figtree/600.css';
+import '@fontsource/figtree/700.css';
+import '@fontsource/figtree/800.css';
 import './style.css';
 import { isSignedIn, whenSignedOut } from './client.ts';
 import { signedOut, start } from './screens.ts';

@@ -16,6 +16,8 @@ const READERS: Record<string, () => ReadReply> = {
   mismatch: () => readerSays(MISMATCH_READING),
   partly: () => readerSays(PARTLY_READING),
   failed: () => ({ code: 500, json: { type: 'error' } }),
+  // A wrong or revoked key, or the spending limit reached: the script says READER_UNAVAILABLE and the phone reads it.
+  refused: () => ({ code: 401, json: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } }),
   timeout: () => { throw new Error('Address unavailable: timed out'); },
 };
 

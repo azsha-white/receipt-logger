@@ -33,6 +33,30 @@ test('days', () => {
 const it = (amount_cents: number | null, who: 'Both' | 'Sarah' | 'Michael' = 'Both', category = 'Groceries'): Item => ({ item_id: '', line: 0, description: 'x', qty: null, amount_cents, category, for: who, unsure: false });
 const r = (over: Partial<ReceiptInput>): ReceiptInput => ({ receipt_id: newUlid(0, Math.random), date: '2026-12-01', store: '', total_cents: 1000, extra_cents: null, for: 'Split', paid_by: 'Sarah', split_how: 'even', michael_cents: null, source: 'typed', ...over });
 
+test('L2 a typed split outside 0..total counts as the nearest end and says Check split, never half and half', () => {
+  const saved = (over: Partial<ReceiptInput>) => ({ ...r(over), checked_at: 'x', reading: '', added_at: '', updated_at: '', revision: '', unreadable: false });
+  const cases: [Partial<ReceiptInput>, number, string][] = [
+    [{ split_how: 'amount', michael_cents: 6000 }, 1000, 'Check split'],
+    [{ split_how: 'amount', michael_cents: -1 }, 0, 'Check split'],
+    [{ split_how: 'amount', michael_cents: 1000 }, 1000, 'Done'],
+    [{ split_how: 'amount', michael_cents: 0 }, 0, 'Done'],
+    [{ split_how: 'amount', michael_cents: 400 }, 400, 'Done'],
+    [{ total_cents: -1000, split_how: 'amount', michael_cents: -1500 }, -1000, 'Check split'], // a refund
+    [{ total_cents: -1000, split_how: 'amount', michael_cents: 5 }, 0, 'Check split'],
+    [{ split_how: 'even', michael_cents: 6000 }, 500, 'Done'], // only a typed amount counts
+    [{ for: 'Sarah', split_how: 'amount', michael_cents: 6000 }, 0, 'Done'],
+  ];
+  for (const [over, michael, status] of cases) {
+    const s = settle(r(over), [it(400)]);
+    assert.equal(s.michael, michael, JSON.stringify(over));
+    assert.equal(addsUp(r(over), s), true);
+    assert.equal(shared.splitOff(r(over)), status === 'Check split');
+    assert.equal(statusOf(saved(over), [it(400)]), status === 'Done' && (over.total_cents ?? 1000) !== 400 ? 'Check prices' : status, JSON.stringify(over));
+  }
+  assert.equal(statusOf(saved({ split_how: 'amount', michael_cents: 6000 }), [it(1000)]), 'Check split');
+  assert.equal(statusOf(saved({ split_how: 'amount', michael_cents: 6000, paid_by: '' }), [it(1000)]), 'Needs finishing');
+});
+
 test('1.9 Use $X is items plus tax and tip; nothing offered without a price', () => {
   assert.equal(suggestedTotal([it(400), it(750)], 100), 1250);
   assert.equal(suggestedTotal([it(400), it(-150)], null), 250);
@@ -54,7 +78,7 @@ test('money rules: tax by running total, Not matched, even, amount and by item',
   const byItem = settle(r({ split_how: 'by_item', total_cents: 1000 }), [it(301), it(200, 'Sarah'), it(400, 'Michael')]);
   assert.deepEqual([byItem.michael, byItem.sarah], [151 + 400 + 50, 150 + 200 + 49]);
   assert.equal(settle(r({ split_how: 'amount', michael_cents: 250 }), [it(1000)]).michael, 250);
-  assert.equal(settle(r({ split_how: 'amount', michael_cents: 2500 }), [it(1000)]).michael, 500, 'does not fit: back to even');
+  assert.equal(settle(r({ split_how: 'amount', michael_cents: 2500 }), [it(1000)]).michael, 1000, 'does not fit: counts as the total (Check split)');
   assert.equal(settle(r({ total_cents: 0 }), [it(500), it(-500)]).michael, 0);
 });
 

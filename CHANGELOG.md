@@ -34,6 +34,12 @@ need the owner to redo setup.
 - Whose is it: Sarah, Michael or Split. A split shows both amounts, half and half to start, and either can be typed
   in or split by item. Who paid is chosen from a list; a split starts with nobody chosen (see Save needs Who
   paid). A row whose Who paid was emptied in the Sheet says Who paid? in the list. The form and the receipt say who owes whom for it.
+- When Claude cannot read a photo (key refused, spending limit reached, Anthropic down, too slow), that photo is read on
+  the phone instead. A refused key or spent limit is not tried again: later photos go straight to the phone until the
+  page is reloaded. A blank or unreadable `read_limit_per_hour` keeps the usual 60 an hour.
+- A split amount typed outside 0 to the total is kept as typed but counted as 0 or the whole total, and the receipt
+  says Check split in the list until it is fixed (no longer quietly half and half).
+- The Figtree font is part of the page now; the page asks nothing of any other site.
 - A receipt with the same store, date and total as another one is pointed out, with a way to throw it away.
 - A receipt now shows Not matched and its totals by category whenever its items do not add up to its total.
 - Reports on the home page: Michael, Sarah, Combined or Who owes, for last week, 2 weeks, last month, 2, 3 or 12

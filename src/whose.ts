@@ -62,17 +62,21 @@ export function whoseBlock(d: Draft, changed: () => void, toItems: () => void): 
     }
     const { receipt, settled } = moneyOf(d);
     const T = receipt.total_cents;
+    const off = partTooBig(d); // kept as typed, counted as the nearest end of 0..total: Check split
     split.hidden = d.rest.for !== 'Split';
     boxes.hidden = T === null;
     if (settled) {
-      for (const p of parts) if (all || document.activeElement !== p.input) p.input.value = plainMoney(p.who === 'Sarah' ? settled.sarah : settled.michael);
+      const m = off && T !== null && d.rest.michael_cents !== null ? d.rest.michael_cents : settled.michael;
+      const shown = { Michael: m, Sarah: off && T !== null ? T - m : settled.sarah };
+      for (const p of parts) if (all || document.activeElement !== p.input) p.input.value = plainMoney(shown[p.who]);
     }
-    const bad = out || partTooBig(d);
+    const bad = out || off;
     line.className = bad ? 'warn' : 'quiet';
     parts.forEach((p) => { if (out && document.activeElement === p.input && !all) p.input.setAttribute('aria-invalid', 'true'); else p.input.removeAttribute('aria-invalid'); });
     const how = d.rest.split_how;
     note.textContent =
       T === null ? 'Half and half. Both amounts show once there is a total.' :
+      off && settled ? `Each part must be between ${formatMoney(Math.min(0, T))} and ${formatMoney(Math.max(0, T))}. Until it is, Michael's part counts as ${formatMoney(settled.michael)} and Sarah's as ${formatMoney(settled.sarah)}, and the list says Check split.` :
       bad ? `Each part must be between ${formatMoney(Math.min(0, T))} and ${formatMoney(Math.max(0, T))}. It is half and half again.` :
       how === 'by_item' ? 'From the items you marked.' :
       how === 'amount' ? `Adds up to ${formatMoney(T)}.` : 'Half and half. Type a different amount if you like.';

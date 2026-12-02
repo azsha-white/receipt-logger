@@ -7,7 +7,7 @@ import {
 } from '../dev/fake-google.ts';
 import {
   addsUp, betterReading, categoryTotals, cleanReading, difference, findDuplicate, newUlid, readingAddsUp,
-  settle, statusOf, suggestedFix, type Item, type Reading, type Receipt, type ReceiptInput,
+  settle, splitOff, statusOf, suggestedFix, type Item, type Reading, type Receipt, type ReceiptInput,
 } from '../src/shared/receipts.js';
 
 const PASS = 'teapot lantern otter quilt';
@@ -279,6 +279,74 @@ test('sixty readings an hour for the household, then RATE_LIMITED with the wait'
   assert.equal(read(g, r).ok, true);
 });
 
+test('L1 a blank, wordy, zero or missing hourly limit is the default sixty, never no limit', () => {
+  for (const value of ['', 'sixty', 0, -5, 'Infinity', null, 5]) {
+    const g = ready();
+    g.clock.frozen = Date.parse('2026-12-01T17:00:00Z');
+    g.clock.offset = 0;
+    const grid = g.tab('Settings').grid;
+    const row = grid.findIndex((x) => x[0] === 'read_limit_per_hour');
+    if (value === null) grid.splice(row, 1);
+    else grid[row]![1] = value;
+    const r = id();
+    add(g, r);
+    const limit = value === 5 ? 5 : 60;
+    for (let i = 0; i < limit; i++) assert.equal(read(g, r).ok, true, value + ': reading ' + i);
+    assert.equal(read(g, r).error.code, 'RATE_LIMITED', String(value));
+    assert.equal(g.reader.requests.length, limit);
+  }
+});
+
+test('M1 a refused key (wrong, revoked, out of credit, spending limit): one call, no retry, READER_UNAVAILABLE, the hour not spent', () => {
+  const refusals: ReadReply[] = [
+    { code: 401, json: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } },
+    { code: 403, json: { type: 'error', error: { type: 'permission_error', message: 'Your API key does not have permission' } } },
+    { code: 402, json: { type: 'error', error: { type: 'billing_error', message: 'Payment required' } } },
+    { code: 400, json: { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } } },
+    { code: 400, json: { type: 'error', error: { type: 'invalid_request_error', message: 'You have reached your specified API usage limits.' } } },
+    { code: 429, json: { type: 'error', error: { type: 'rate_limit_error', message: 'Workspace spend limit reached.' } } },
+  ];
+  for (const reply of refusals) {
+    const g = ready();
+    const r = id();
+    add(g, r);
+    g.reader.reply = () => reply;
+    const a = read(g, r);
+    assert.equal(a.error.code, 'READER_UNAVAILABLE', JSON.stringify(reply));
+    assert.equal(g.reader.requests.length, 1, 'no second model for ' + reply.code);
+    assert.deepEqual(JSON.parse(g.props.get('READS') ?? '[]'), [], 'does not count against the hour');
+    assert.deepEqual(g.at('Reading'), ['failed']);
+    assert.ok(!JSON.stringify(a).includes(KEY) && !g.log.join().includes(KEY));
+    // The phone's reading is taken as usual after it.
+    const p = g.call(g.session, 'reading.put', { receipt_id: r, revision: '', reading: GOOD_READING, photos_read: 1 });
+    assert.equal(p.ok, true, JSON.stringify(p));
+    assert.deepEqual(g.at('Reading'), ['phone-ok']);
+  }
+  // Errors worth a second try still get one: overloaded, a server error, an ordinary rate limit, a 400 about the request.
+  for (const reply of [{ code: 529, json: {} }, { code: 500, json: {} }, { code: 429, json: { error: { type: 'rate_limit_error', message: 'Too many requests' } } },
+    { code: 400, json: { error: { type: 'invalid_request_error', message: 'Could not process image' } } }]) {
+    const g = ready();
+    const r = id();
+    add(g, r);
+    g.reader.reply = () => reply;
+    assert.equal(read(g, r).error.code, 'READER_FAILED', JSON.stringify(reply));
+    assert.equal(g.reader.requests.length, 2);
+    assert.equal(JSON.parse(g.props.get('READS') ?? '[]').length, 1);
+  }
+});
+
+test('L2 a typed split outside 0..total: kept as typed, counted as the nearest end, the Sheet says Check split', () => {
+  const g = ready();
+  const r = id();
+  add(g, r);
+  const s = g.call(g.session, 'receipt.save', { receipt: input(r, { split_how: 'amount', michael_cents: 6000 }), items: [], based_on: '', revision: id() });
+  assert.equal(s.ok, true, JSON.stringify(s));
+  assert.deepEqual(g.at('Status'), ['Check split']);
+  assert.deepEqual(g.at('Michael amount'), [60]);
+  assert.deepEqual(g.at('Michael share'), [48.86]);
+  assert.deepEqual(g.at('Sarah share'), [0]);
+});
+
 test('2.10 the request names nobody; only photos, category names and the day go out', () => {
   const g = ready();
   const r = id();
@@ -403,7 +471,7 @@ test('2.8 ten thousand random receipts: lines, shares and categories add to the 
     assert.equal(categoryTotals(s).reduce((a, c) => a + c.cents, 0), total, why);
     assert.ok(addsUp(r, s), why);
     assert.equal(s.owed, r.paid_by === 'Sarah' ? s.michael : -s.sarah, why);
-    assert.equal(statusOf(r, items), s.not_matched ? 'Check prices' : 'Done', why);
+    assert.equal(statusOf(r, items), splitOff(r) ? 'Check split' : s.not_matched ? 'Check prices' : 'Done', why);
     if (r.for === 'Split' && r.split_how === 'even') assert.equal(s.michael, Math.ceil(total / 2) + 0, why); // the odd cent is Michael's
     seen.noItems += items.length ? 0 : 1;
     seen.minusItem += items.some((i) => (i.amount_cents ?? 0) < 0) ? 1 : 0;

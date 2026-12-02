@@ -217,11 +217,23 @@ function missingParts(r) {
 /**
  * @param {Receipt} r
  * @param {Item[]} items
- * @returns {'Needs finishing' | 'Check prices' | 'Done'}
+ * @returns {'Needs finishing' | 'Check split' | 'Check prices' | 'Done'}
  */
 function statusOf(r, items) {
   if (missingParts(r).length) return 'Needs finishing';
+  if (splitOff(r)) return 'Check split';
   return settle(r, items).not_matched === 0 ? 'Done' : 'Check prices';
+}
+
+/**
+ * A typed amount for Michael below 0 or above the total. It counts as the nearest of the two (settle) and the
+ * receipt says Check split until it is fixed; the typed amount itself is kept as it was typed.
+ * @param {ReceiptInput} r
+ */
+function splitOff(r) {
+  if (r.for !== 'Split' || r.split_how !== 'amount' || r.michael_cents === null) return false;
+  const T = r.total_cents || 0;
+  return r.michael_cents < Math.min(0, T) || r.michael_cents > Math.max(0, T);
 }
 
 // ---- the money rules (DATA.md section 3). Only meaningful when a receipt has a total.
@@ -255,9 +267,9 @@ function settle(r, items) {
       l.michael = who === 'Michael' ? l.value : who === 'Sarah' ? 0 : Math.ceil(l.value / 2);
     });
   } else if (r.for === 'Split') {
-    const typed = r.split_how === 'amount' && r.michael_cents !== null &&
-      r.michael_cents >= Math.min(0, T) && r.michael_cents <= Math.max(0, T);
-    const M = typed ? /** @type {number} */ (r.michael_cents) : Math.ceil(T / 2);
+    // A typed amount outside 0..total counts as the nearest end, and statusOf says Check split.
+    const M = r.split_how === 'amount' && r.michael_cents !== null
+      ? Math.min(Math.max(0, T), Math.max(Math.min(0, T), r.michael_cents)) : Math.ceil(T / 2);
     let run = 0;
     let before = 0;
     lines.forEach((l) => {
