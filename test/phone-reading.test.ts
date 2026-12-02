@@ -1,0 +1,114 @@
+// Reading on the phone, the rules part (src/phone-reading.ts), on recorded text. The OCR itself runs only in a browser.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { amountAtEnd, moneyStyleOf, readLines, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
+import { cleanReading, readingAddsUp } from '../src/shared/receipts.js';
+
+const CATS = ['Groceries', 'Dining', 'Household', 'Health', 'Transport', 'Entertainment', 'Clothing', 'Kids', 'Pets', 'Gifts', 'Utilities', 'Other'];
+const TODAY = '2026-12-01';
+const L = (s: string, conf = 90): OcrLine[] => s.split('\n').map((text) => ({ text, conf }));
+
+const US = L(`CORNER MARKET
+123 Main St
+Springfield, IL 62701
+Tel (217) 555-0142
+11/19/2026 10:31 AM
+BANANAS
+2.31 lb @ 0.59/lb 1.36 F
+WHOLE MILK 1GAL 3.49 F
+EGGS LARGE 3.98 F
+PAPER TOWELS 6.99 T
+COUPON -1.00
+SUBTOTAL 14.82
+TAX 0.58
+TOTAL 15.40
+VISA ************4242 15.40
+CHANGE 0.00`);
+
+test('a US receipt: store, date, items with prices, tax and the printed total', () => {
+  const r = readLines(US, CATS, TODAY);
+  assert.equal(r.store, 'Corner Market');
+  assert.equal(r.date, '2026-11-19');
+  assert.equal(r.total_cents, 1540);
+  assert.equal(r.tax_cents, 58);
+  assert.equal(r.tip_cents, null);
+  assert.deepEqual(r.items.map((i) => [i.description, i.amount_cents, i.category_guess, i.unsure]), [
+    ['BANANAS', 136, 'Groceries', false],
+    ['WHOLE MILK 1GAL', 349, 'Groceries', false],
+    ['EGGS LARGE', 398, 'Groceries', false],
+    ['PAPER TOWELS', 699, 'Household', false],
+    ['COUPON', -100, 'Household', false],
+  ]);
+  // Through the script's own cleaning, as reading.put does: it adds up, and no card number is anywhere.
+  const clean = cleanReading(r, CATS, TODAY)!;
+  assert.equal(readingAddsUp(clean), true);
+  assert.ok(!JSON.stringify(clean).includes('4242'));
+});
+
+test('rupiah with thousands marks, and bare whole numbers', () => {
+  const marked = readLines(L('KEDAI KOPI NUSANTARA\nJl. Sudirman No. 12\n1 NASI GORENG 25,000\n2 ES TEH 10,000\n1 MIE AYAM 20.000\nSUBTOTAL 55,000\nPB1 5,500\nTOTAL 60,500\nCASH 100,000\nCHANGE 39,500'), CATS, TODAY);
+  assert.deepEqual([marked.store, marked.total_cents, marked.tax_cents], ['Kedai Kopi Nusantara', 6050000, 550000]);
+  assert.deepEqual(marked.items.map((i) => [i.description, i.qty, i.amount_cents]), [['NASI GORENG', 1, 2500000], ['ES TEH', 2, 1000000], ['MIE AYAM', 1, 2000000]]);
+  const bare = readLines(L('SOTO BETAWI\nSoto Daging 1 45000\nEs Jeruk 2 16000\nTotal 61000\nTunai 100000'), CATS, TODAY);
+  assert.equal(bare.total_cents, 6100000);
+  assert.deepEqual(bare.items.map((i) => [i.description, i.qty, i.amount_cents]), [['Soto Daging', 1, 4500000], ['Es Jeruk', 2, 1600000]]);
+  assert.equal(moneyStyleOf(['Total 61000', 'Tunai 100000']), 'whole');
+  assert.equal(moneyStyleOf(['MILK 3.49', 'TOTAL 1,234.56']), 'cents');
+});
+
+test('what the OCR was unsure of is doubtful; saving is the person\'s call', () => {
+  const lines = [...L('CORNER MARKET\nMILK 3.4O\nBREAD 2.99'), { text: 'CHEESE 5.49', conf: SURE_LINE - 1 }, ...L('TOTAL 11.88')];
+  const r = readLines(lines, CATS, TODAY);
+  assert.deepEqual(r.items.map((i) => [i.description, i.amount_cents, i.unsure]), [['MILK', 340, true], ['BREAD', 299, false], ['CHEESE', 549, true]]);
+  assert.equal(amountAtEnd('MILK 3.4O', 'cents')?.sure, false);
+  assert.equal(amountAtEnd('BREAD 2.9', 'cents')?.sure, false);
+  assert.equal(amountAtEnd('Aisle 7', 'cents'), null);
+});
+
+test('the printed total is taken as printed, never worked out', () => {
+  const r = readLines(L('SHOP\nA 1.00\nB 2.00\nTOTAL 5.00'), CATS, TODAY);
+  assert.equal(r.total_cents, 500);
+  assert.equal(readingAddsUp(cleanReading(r, CATS, TODAY)!), false);
+  assert.equal(readLines(L('SHOP\nA 1.00\nB 2.00'), CATS, TODAY).total_cents, null);
+  // Grand total beats total; a total on the next line is found.
+  assert.equal(readLines(L('SHOP\nA 1.00\nTOTAL 1.00\nTIP 0.20\nGRAND TOTAL 1.20'), CATS, TODAY).total_cents, 120);
+  assert.equal(readLines(L('SHOP\nA 1.00\nTOTAL\n1.00'), CATS, TODAY).total_cents, 100);
+});
+
+test('dates in the ways receipts print them; none from the future', () => {
+  const dateOf = (t: string) => readLines(L('SHOP\n' + t + '\nA 1.00\nTOTAL 1.00'), CATS, TODAY).date;
+  assert.equal(dateOf('2026-11-19 10:31'), '2026-11-19');
+  assert.equal(dateOf('19 Nov 2026'), '2026-11-19');
+  assert.equal(dateOf('Nov 19, 2026'), '2026-11-19');
+  assert.equal(dateOf('19/11/2026'), '2026-11-19');
+  assert.equal(dateOf('11/19/26'), '2026-11-19');
+  assert.equal(dateOf('19 Nopember 2026'), '2026-11-19');
+  assert.equal(dateOf('12/25/2026'), null);
+  assert.equal(dateOf('no date here'), null);
+});
+
+test('categories come only from the household\'s own names, else Other', () => {
+  const r = readLines(L('SHOP\nPAPER TOWELS 6.99\nBANANAS 1.36\nWIDGET 2.00\nTOTAL 10.35'), ['Groceries', 'Other'], TODAY);
+  assert.deepEqual(r.items.map((i) => i.category_guess), ['Other', 'Groceries', 'Other']);
+});
+
+test('nothing on the photo: no store, no total, no items', () => {
+  const r = readLines(L('~~ .. ~\n|||'), CATS, TODAY);
+  assert.deepEqual([r.store, r.date, r.total_cents, r.items.length], [null, null, null, 0]);
+  assert.equal(cleanReading(r, CATS, TODAY), null);
+});
+
+// Lines as Tesseract gave them in the browser drive (.forge/builder/one-page-reader2/ocr-recorded.json), misreads and all.
+const RECORDED: Record<string, OcrLine[]> = {"us-3":[{"text":"WALGREENS","conf":96},{"text":"Store #04417","conf":94},{"text":"500 W Madison St","conf":94},{"text":"Chicago, IL 60661","conf":96},{"text":"Nov 15, 2026   3:05 BM!","conf":68},{"text":"ADVIL 50CT              9.99","conf":93},{"text":"TOOTHPASTE MINT          4.49","conf":95},{"text":"VITAMIN D3               899","conf":70},{"text":"BANDAGE ASST             3:29","conf":90},{"text":"SUBTOTAL               26076","conf":67},{"text":"TAX 6.25%               0:55","conf":80},{"text":"TOTAL                  27:31","conf":82},{"text":"DEBIT                  ZENS","conf":64},{"text":"REWARDS POINTS EARNED     24]","conf":83}],"us-4":[{"text":"SHELL","conf":95},{"text":"2200 Route 9","conf":95},{"text":"Albany NY 12205","conf":95},{"text":"2026-11-28 08:14","conf":93},{"text":"PUMP # 06","conf":93},{"text":"UNLEADED","conf":96},{"text":"12.304 GAL @ 3.459/GAL","conf":92},{"text":"FUEL TOTAL           42.56","conf":95},{"text":"CAR WASH                  2856","conf":73},{"text":"TOTAL                  45.12","conf":96},{"text":"CREDIT                 45.12","conf":94},{"text":"AUTH 004417","conf":96}],"us-6":[{"text":"LITTLE BEAN CAFE","conf":96},{"text":"Order #217","conf":96},{"text":"30 Nov 2026 9:02","conf":96},{"text":"Latte                     47295","conf":68},{"text":"Blueberry Muffin         BNE","conf":74},{"text":"Americano                3.50","conf":94},{"text":"Subtotal                12.20","conf":93},{"text":"Tax                       0.76","conf":96},{"text":"Total                   12°96","conf":90},{"text":"Visa                     12.96","conf":94}],"cord-02":[{"text":"roT AL   91000","conf":85},{"text":"CASH   91000","conf":90}]};
+
+test('recorded OCR: a point read as a colon or a degree sign, the last of two totals, a misread TOTAL', () => {
+  const r3 = readLines(RECORDED['us-3']!, CATS, TODAY);
+  assert.equal(r3.total_cents, 2731);
+  assert.equal(r3.store, 'Walgreens');
+  assert.equal(r3.date, '2026-11-15');
+  assert.equal(readLines(RECORDED['us-4']!, CATS, TODAY).total_cents, 4512); // FUEL TOTAL 42.56, then TOTAL 45.12
+  assert.equal(readLines(RECORDED['us-6']!, CATS, TODAY).total_cents, 1296); // Total 12°96
+  assert.equal(readLines(RECORDED['cord-02']!, CATS, TODAY).total_cents, 9100000); // roT AL 91000
+  assert.equal(amountAtEnd('11/19/2026 10:31', 'cents'), null); // a time is not a price
+  assert.equal(amountAtEnd('TOTAL                  27:31', 'cents')?.sure, false);
+});

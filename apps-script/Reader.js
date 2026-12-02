@@ -1,5 +1,6 @@
 /**
  * Reading a receipt's photos with Claude. The key is in Script Properties and nowhere else; the page never sees it.
+ * Without a key the page reads the photos on the phone and sends what it found (reading.put).
  * What is sent: the photos, the household's category names and today's date. No names, nothing else.
  */
 
@@ -84,6 +85,38 @@ function actionRead_(p) {
   } finally {
     cache.remove(busyKey);
   }
+}
+
+/**
+ * reading.put { receipt_id, revision, reading, photos_read }: what the phone read itself (src/phone-reading.ts), used when
+ * no reader key is set. Nothing is fetched. It is cleaned and written exactly as Claude's reading is, so what is
+ * doubtful is marked the same way; 'phone-ok' and 'phone-partly' only tell which reader it was.
+ */
+function actionReadingPut_(p) {
+  if (!isUlid(p.receipt_id)) fail_('BAD_REQUEST', 'No such receipt.');
+  var sent = Math.max(0, Math.min(MAX_READ_PHOTOS, Math.floor(Number(p.photos_read) || 0)));
+  var result = withLock_(function () {
+    var t = openTabs_();
+    var found = findReceipt_(t, p.receipt_id);
+    if (!found) fail_('NOT_FOUND', 'This receipt was deleted on the other device.');
+    if (found.receipt.checked_at) fail_('BAD_REQUEST', 'This receipt has been saved already.');
+    var reading = cleanReading(p.reading, categoryNames_(t.ss), t.dayOf(new Date()));
+    var status = !reading ? 'failed' : readingAddsUp(reading) ? 'phone-ok' : 'phone-partly';
+    var open = found.receipt.revision === readText(p.revision);
+    if (open && reading) writeReading_(t, found, reading, status);
+    else if (open && neverFilled(found.receipt, itemsOf_(t, p.receipt_id))) markReading_(t, found, status);
+    var after = findReceipt_(t, p.receipt_id);
+    var photos = rowsWhere_(t.photos, 'Receipt ID', p.receipt_id).length;
+    return { receipt: after.receipt, items: itemsOf_(t, p.receipt_id).map(publicItem_), written: open && !!reading, photos_sent: sent, photos_left: Math.max(0, photos - sent), read: !!reading };
+  });
+  if (!result.read) fail_('READER_FAILED', 'The photo could not be read.');
+  delete result.read;
+  return result;
+}
+
+/** Which reader the page should use. Only whether a key is set; never the key. */
+function readerName_() {
+  return readProp_(PROP_READER_KEY, '') ? 'claude' : 'phone';
 }
 
 /** Photos in order, up to 20, as the base64 the request needs. */

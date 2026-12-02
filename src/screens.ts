@@ -10,7 +10,7 @@ import {
   batches, counted, finder, isPreset, netText, owing, partOf, range, rangeText, report, WHEN, type Counted, type Person, type Preset, type Report,
 } from './report.ts';
 import {
-  asDollars, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, offeredTotal, readingOf,
+  asDollars, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, offeredTotal, readBy, readingOf, readStatus,
   stillMissing, type Draft, type DraftItem,
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
@@ -774,13 +774,16 @@ function formScreen(id: string): HTMLElement {
     if (now === noted) return;
     noted = now;
     const again = (text: string) => button(text, 'link', () => readNow(id));
-    const failed = st?.phase === 'failed' ? st.text : r?.reading === 'failed' ? 'We could not read that one. Please type in what you see.' : '';
+    const status = r ? readStatus(r) : '';
+    const failed = st?.phase === 'failed' ? st.text : status === 'failed' ? 'We could not read that one. Please type in what you see.' : '';
     readNote.replaceChildren(...(!open ? [] :
       st?.phase === 'reading' ? [h('p', { class: 'quiet' }, 'Still reading your photo. What it finds fills in what is empty here.')] :
       failed ? [h('div', { class: 'warn' }, h('p', {}, failed), again('Try reading again'))] :
-      r?.reading === 'partly' ? [again('Try reading again')] :
-      r?.reading === 'ok' ? [] : [again('Read the photo')]));
+      status === 'partly' ? [again('Try reading again')] :
+      status === 'ok' ? [] : [again('Read the photo')]));
     if (open && left && r && readingOf(r)) readNote.append(h('p', { class: 'warn' }, `The first ${n - left} of ${n} photos were read. All of them are kept.`));
+    const by = r && st?.phase !== 'reading' ? readBy(r) : '';
+    if (by) readNote.append(h('p', { class: 'quiet', id: 'readby' }, by === 'phone' ? 'Read on this phone' : 'Read by Claude'));
   }
 
   let seen = d.read_at ?? '';
@@ -800,6 +803,8 @@ function formScreen(id: string): HTMLElement {
   }
 
   const saveButton = button('Save', 'main', async () => {
+    // The one thing Save waits for. Prices that do not add up never stop it.
+    if (needsPayer(d)) return whose.askPayer();
     saveButton.textContent = 'Saving…';
     box.inert = true;
     notice.replaceChildren();

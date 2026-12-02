@@ -134,7 +134,8 @@ function actionList_() {
       return { batch_id: readText(r[0]), receipt_id: readText(r[1]), amount_cents: readMoneyCell(r[2]).cents || 0, date: isDate_(r[3]) ? t.dayOf(r[3]) : readText(r[3]) };
     }),
     categories: categoryNames_(t.ss),
-    sheet_url: t.ss.getUrl()
+    sheet_url: t.ss.getUrl(),
+    reader: readerName_()
   };
 }
 

@@ -35,8 +35,14 @@ export function newDraft(receiptId: string, source: 'photo' | 'typed', date: str
   };
 }
 
+/** How the reading went, whichever reader it was: 'ok', 'partly', 'failed', 'off' or ''. */
+export const readStatus = (r: Receipt) => r.reading.replace(/^phone-/, '');
+/** Which reader filled this receipt in: '' while none did. */
+export const readBy = (r: Receipt): 'phone' | 'claude' | '' =>
+  readStatus(r) !== 'ok' && readStatus(r) !== 'partly' ? '' : r.reading.startsWith('phone-') ? 'phone' : 'claude';
+
 /** Which reading filled this receipt in: '' while there is none. */
-export const readingOf = (r: Receipt) => (r.reading === 'ok' || r.reading === 'partly' ? r.updated_at : '');
+export const readingOf = (r: Receipt) => (readBy(r) ? r.updated_at : '');
 
 export function draftOf(r: Receipt, items: SavedItem[]): Draft {
   return {
@@ -124,6 +130,9 @@ export function pickWhose(d: Draft, whose: Exclude<Whose, ''>): void {
   if (whose === 'Split' && !d.rest.split_how) d.rest.split_how = 'even';
   if (!d.payer_set) d.rest.paid_by = whose === 'Split' ? '' : whose;
 }
+/** Save waits for Who paid, and for nothing else. */
+export const needsPayer = (d: Draft) => !d.rest.paid_by;
+
 export function pickPayer(d: Draft, who: Payer): void {
   d.rest.paid_by = who;
   d.payer_set = true;

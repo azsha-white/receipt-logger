@@ -4,6 +4,29 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-01 — One-page app: both readers, and Save needs Who paid (branch `one-page`, not released)
+
+Owner decisions the same day: build both readers (free on the phone without a key, Claude with one); Save needs Who paid (replaces "a split saves with Who paid empty").
+
+**State now**
+- Observed: node tests pass (`test/phone-reading.test.ts` is new, with lines recorded from the browser drive; reader and backend tests for `reading.put` and the `reader` field). `npm run build` is clean; dist has no fake-backend code or dev passcode.
+- Observed (headless Chromium, fake backend, `.forge/builder/one-page-reader2/drive.mjs`): 43 of 43 checks at 390 and 1280. Six rendered US receipts: store 6/6, date 6/6, total 6/6. 30 CORD photos (blurred stores and dates, so only totals are scored): total 10 of 29. About 0.8 s a photo on this laptop, 1.3 s for the first; Chromium peaked at about 1.5 GB.
+- Observed (`built.mjs`, vite preview of dist): the Update bar shows when version.json changes, and a photo is read on the built page under its CSP with no request to any other address (Google Fonts aside, as before).
+- Only real phones can show the speed, memory and first download on a phone; only a real key can show Claude reading.
+
+**Shape**
+- `src/phone-reader.ts`: Tesseract.js 7 in a worker, its files served from `ocr/` in the built page (`vite.config.ts` copies them; about 7 MB per phone: worker 0.1 MB, one core 3.9 MB, English data 3.0 MB). Each photo is read two ways (one column, one block) and the way that finds more prices is kept. The English data is kept in IndexedDB, the rest in the HTTP cache under versioned paths. Stops after a minute idle.
+- `src/phone-reading.ts`: the rules, pure and tested. Money in cents or in whole units (rupiah), a point misread as a colon or degree sign put right but marked unsure, the last of equal totals wins.
+- Script: `reading.put` writes a phone reading through the same `cleanReading` as Claude's (card numbers stripped, categories mapped, over the max dropped). Reading status `phone-ok` / `phone-partly`. `list` says `reader: 'claude' | 'phone'`; the key never leaves the script.
+- Save needs Who paid is on the page only: the script still accepts an empty Who paid (rows edited in the Sheet).
+
+**Gotchas**
+- Tesseract writes notes to the console ("Estimating resolution as ..."); they are not errors.
+- CSP gained `worker-src 'self'` only; the core's WebAssembly runs in the worker, which has no meta CSP.
+
+
+---
+
 # 2026-12-01 — One-page app, slice 3: reports, Who owes, find (branch `one-page`, not released)
 
 The home page is mockup B: Michael | Sarah | Combined | Who owes, the date choices with the exact dates, one total, the grid with categories beside it (a Receipts | Categories switch on a phone), and Who owes as b.html has it (two owes columns, totals, net line, Mark as paid back with a question and Undo). Owner decisions the same day: Who owes stays as designed; no Change passcode button on the page (the Sheet menu is enough); SETUP Part 4 says the owner types the passcode alone, signed in to their own account.

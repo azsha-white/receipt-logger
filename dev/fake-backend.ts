@@ -65,10 +65,9 @@ export function fakeBackend(): Plugin {
         } else {
           const mode = new URL(req.url ?? '/', 'http://fake').searchParams.get('fake') ?? 'ok';
           const isRead = /"action":"read"/.test(body);
-          if (isRead) {
-            google.gas.setReaderKey_(mode === 'nokey' ? '' : 'not-a-real-key-local-fake');
-            google.reader.reply = READERS[mode] ?? READERS.ok!;
-          }
+          // "?fake=nokey" is a household with no reader key: the list says so, and the page reads photos itself.
+          google.gas.setReaderKey_(mode === 'nokey' ? '' : 'not-a-real-key-local-fake');
+          if (isRead) google.reader.reply = READERS[mode] ?? READERS.ok!;
           await new Promise((done) => setTimeout(done, isRead && mode !== 'nokey' ? READ_MS : DELAY_MS));
           res.end(req.method === 'POST' ? google.postText(body) : google.gas.doGet().text);
         }

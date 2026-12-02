@@ -24,7 +24,7 @@ small{font-size:15px;color:var(--soft)}
 input,select{width:100%;min-height:50px;border:2px solid var(--line);border-radius:10px;background:#fff;padding:8px 12px;font-size:18px}
 label{display:block;font-size:16px;font-weight:700}
 label input,label select{margin-top:4px;font-weight:500}
-.need,input[aria-invalid]{border-color:#b7641a;background:#fff4e2}
+.need,input[aria-invalid],select[aria-invalid]{border-color:#b7641a;background:#fff4e2}
 .warn{background:#fff0d6;color:#5b3200;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:17px}
 .errs{background:#fde3df;color:#7d1a12;border-radius:12px;padding:10px 14px;margin:12px 0;font-weight:700}
 .err{color:#a8281f;font-weight:700}

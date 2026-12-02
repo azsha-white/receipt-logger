@@ -3,12 +3,12 @@ import { call, CallError, type ListData, type SavedItem } from './client.ts';
 import { browserStore, createQueue, type Waiting } from './queue.ts';
 import { fromBase64, readyToSend, toBase64 } from './files.ts';
 import { draftOf, fillFromReading, isBlank, newDraft, readingOf, sameTyping, toSave, type Draft } from './draft.ts';
-import { DEFAULT_CATEGORIES, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
+import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
 
 export const S: ListData & { loaded: boolean; problem: string } =
-  { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', loaded: false, problem: '' };
+  { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', reader: undefined, loaded: false, problem: '' };
 
 export const newId = () => newUlid(Date.now(), () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32);
 export const receiptOf = (id: string): Receipt | undefined => S.receipts.find((r) => r.receipt_id === id);
@@ -44,7 +44,7 @@ async function load() {
     } while (before !== changes);
     Object.assign(S, {
       receipts: data.receipts, items: data.items, photos: data.photos, paid_back: data.paid_back ?? [], categories: data.categories,
-      sheet_url: data.sheet_url ?? '', loaded: true, problem: '',
+      sheet_url: data.sheet_url ?? '', reader: data.reader, loaded: true, problem: '',
     });
   } catch (err) {
     S.problem = err instanceof Error ? err.message : String(err);
@@ -204,6 +204,8 @@ export const isReading = (id: string) => readings.get(id)?.phase === 'reading';
 
 const PHOTO_WAIT_MS = 30_000;
 const READ_WAIT_MS = 150_000;
+/** Reading on the phone: the first time also fetches the reader's files (about 7 MB). */
+const PHONE_WAIT_MS = 300_000;
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** True once no photo of this receipt is still on its way to Drive. */
@@ -226,11 +228,18 @@ export async function readReceipt(id: string): Promise<void> {
   if (!(await photosArrived(id))) return set('failed', 'The photo is still on its way to your Google Drive, so it could not be read yet. Type it in, or try again in a moment.');
   const old = untouched(id);
   const revision = receiptOf(id)?.revision;
+  const tooLong = (ms: number) => pause(ms).then((): never => { throw new Error('Reading is taking too long. Type it in, or try again.'); });
   try {
-    const reply = await Promise.race([
-      call('read', { receipt_id: id }),
-      pause(READ_WAIT_MS).then((): never => { throw new Error('Reading is taking too long. Type it in, or try again.'); }),
-    ]);
+    let reply: Awaited<ReturnType<typeof readOnPhone>> | undefined;
+    if (S.reader !== 'phone') {
+      // Claude, in the script. Without a key it says READER_OFF, and this phone reads it instead.
+      reply = await Promise.race([call('read', { receipt_id: id }), tooLong(READ_WAIT_MS)]).catch((err: unknown) => {
+        if (err instanceof CallError && err.code === 'READER_OFF') return undefined;
+        throw err;
+      });
+      if (!reply) S.reader = 'phone';
+    }
+    reply ??= await Promise.race([readOnPhone(id, revision ?? ''), tooLong(PHONE_WAIT_MS)]);
     const now = receiptOf(id);
     // Saved or deleted here while it was being read: what is here is newer than this answer.
     if (!now || now.revision !== revision || now.checked_at) return set('done');
@@ -246,11 +255,9 @@ export async function readReceipt(id: string): Promise<void> {
       return announce();
     }
     const r = receiptOf(id);
-    if (code === 'READER_FAILED' || code === 'READER_OFF') {
-      if (r && !readingOf(r)) r.reading = code === 'READER_OFF' ? 'off' : 'failed';
-      return set('failed', code === 'READER_OFF'
-        ? 'Reading photos is not set up yet. Please type it in.'
-        : 'We could not read that one. Please type in what you see.');
+    if (code === 'READER_FAILED') {
+      if (r && !readingOf(r)) r.reading = 'failed';
+      return set('failed', 'We could not read that one. Please type in what you see.');
     }
     if (code === 'RATE_LIMITED' && err instanceof CallError) {
       const minutes = Math.max(1, Math.ceil(err.seconds / 60));
@@ -270,6 +277,27 @@ export async function readReceipt(id: string): Promise<void> {
     }
     set('failed', code === 'READING' || code === 'BAD_REQUEST' ? 'We could not read that one. Please type in what you see.' : (err instanceof Error ? err.message : '') || 'We could not read that one.');
   }
+}
+
+/** A photo's bytes: from this browser while it is here, otherwise from the script. */
+async function photoBytes(photoId: string): Promise<Blob> {
+  const w = queue.list().find((x) => x.photo_id === photoId);
+  if (w) return new Blob([w.bytes], { type: w.type });
+  const p = await call('photo.get', { photo_id: photoId });
+  return fromBase64(p.base64, p.mime);
+}
+
+/** Read the kept photos here, with no key and nothing sent anywhere else; the script writes what was found as it does Claude's. */
+async function readOnPhone(id: string, revision: string) {
+  const kept = photosOf(id).filter((p) => p.state !== 'elsewhere').slice(0, MAX_READ_PHOTOS);
+  const [{ readPhotos }, { readLines }] = await Promise.all([import('./phone-reader.ts'), import('./phone-reading.ts')]);
+  const photos = await Promise.all(kept.map((p) => photoBytes(p.photo_id)));
+  const { lines, read } = await readPhotos(photos).catch((err: unknown) => {
+    console.error('Reading on the phone failed', err);
+    return { lines: [], read: 0 };
+  });
+  const reading = read && lines.length ? readLines(lines, categories(), today()) : null;
+  return call('reading.put', { receipt_id: id, revision, reading, photos_read: read });
 }
 
 /** Put a new reading into typing that is under way on this device. */

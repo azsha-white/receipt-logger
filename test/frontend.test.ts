@@ -4,8 +4,8 @@ import { buildEnvelope, isScriptUrl, parseApiResponse } from '../src/api.ts';
 import { fitInside, fromBase64, LONGEST_SIDE, sniffImageFormat } from '../src/files.ts';
 import { APPS_SCRIPT_URL } from '../src/config.ts';
 import {
-  backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, isBlank, moneyOf, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
-  sameTyping, stillMissing, toSave, typePart, type Draft,
+  backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, isBlank, moneyOf, needsPayer, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
+  readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
 } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
 import type { Receipt } from '../src/shared/receipts.js';
@@ -191,8 +191,24 @@ test('2.1 who paid starts as the person whose receipt it is; a split starts empt
   assert.equal(saved.rest.paid_by, 'Michael', 'who paid a saved receipt does not change by itself');
   const split = withTotal('10');
   pickWhose(split, 'Split');
-  const { receipt } = toSave(split);
-  assert.deepEqual([receipt.for, receipt.paid_by, stillMissing({ ...READ, ...receipt, checked_at: 'x' })], ['Split', '', ['who paid']], 'saving an empty who paid still works');
+  assert.equal(needsPayer(split), true, 'a split waits for who paid before Save');
+  assert.equal(needsPayer(d), false, 'a Sarah or Michael receipt has it already');
+  assert.equal(needsPayer(withTotal('')), true);
+  pickPayer(split, 'Sarah');
+  assert.equal(needsPayer(split), false);
+  // One saved some other way (typed into the Sheet) still says what it misses.
+  assert.deepEqual(stillMissing({ ...READ, ...toSave(withTotal('10')).receipt, for: 'Split', paid_by: '', checked_at: 'x' }), ['who paid']);
+});
+
+test('which reader filled it in: Claude, this phone, or none', () => {
+  const by = (reading: string) => [readBy({ ...READ, reading }), readStatus({ ...READ, reading }), readingOf({ ...READ, reading }) !== ''];
+  assert.deepEqual(by('ok'), ['claude', 'ok', true]);
+  assert.deepEqual(by('partly'), ['claude', 'partly', true]);
+  assert.deepEqual(by('phone-ok'), ['phone', 'ok', true]);
+  assert.deepEqual(by('phone-partly'), ['phone', 'partly', true]);
+  assert.deepEqual(by('failed'), ['', 'failed', false]);
+  assert.deepEqual(by('off'), ['', 'off', false]);
+  assert.deepEqual(by(''), ['', '', false]);
 });
 
 test('2.7 a split: both amounts, typing one changes the other, the odd cent is Michael\'s', () => {

@@ -18,12 +18,19 @@ need the owner to redo setup.
   Up to 20 photos are read for one receipt; all are kept. The reader key stays in the script (**Receipt Logger → Set
   reader key**, Part 8 of `docs/SETUP.md`). Without it, or when a photo cannot be read, the form opens to type in,
   with the photo on screen.
+- Photos are read on the phone, free, whenever no reader key is set: the printed text is found on the phone itself
+  (Tesseract, part of the page, about 7 MB downloaded once and kept) and rules pick out store, date, total, tax and
+  tip and the items, guessing categories from a small word list. What it is unsure of is marked, as with Claude.
+  With a key, Claude reads them instead; removing the key goes straight back to the phone. The form says which, in a
+  small line: Read on this phone or Read by Claude.
+- Save needs Who paid. A Sarah or Michael receipt has it filled in already; a split starts empty, and Save without
+  it keeps the form open and says Choose who paid to save. Finish later still keeps the receipt as Not finished yet.
 - Parts the reader was unsure of are marked. When one line explains why the items do not add up to the total, the
   form offers to change it. Saving is never blocked: the printed total counts, and the rest shows as Not matched
   with Check prices in the list.
 - Whose is it: Sarah, Michael or Split. A split shows both amounts, half and half to start, and either can be typed
-  in or split by item. Who paid is chosen from a list; a split starts with nobody chosen and still saves, saying
-  Who paid? in the list until then. The form and the receipt say who owes whom for it.
+  in or split by item. Who paid is chosen from a list; a split starts with nobody chosen (see Save needs Who
+  paid). A row whose Who paid was emptied in the Sheet says Who paid? in the list. The form and the receipt say who owes whom for it.
 - A receipt with the same store, date and total as another one is pointed out, with a way to throw it away.
 - A receipt now shows Not matched and its totals by category whenever its items do not add up to its total.
 - Reports on the home page: Michael, Sarah, Combined or Who owes, for last week, 2 weeks, last month, 2, 3 or 12

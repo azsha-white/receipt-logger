@@ -46,6 +46,7 @@ function route_(req) {
     'receipt.save': actionReceiptSave_,
     'receipt.delete': actionReceiptDelete_,
     'read': actionRead_,
+    'reading.put': actionReadingPut_,
     'paid_back.add': actionPaidBackAdd_,
     'paid_back.undo': actionPaidBackUndo_
   };

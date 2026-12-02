@@ -415,3 +415,86 @@ test('2.8 ten thousand random receipts: lines, shares and categories add to the 
   }
   for (const [kind, count] of Object.entries(seen)) assert.ok(count > 200, kind + ': ' + count);
 });
+
+
+// ---- reading on the phone: no key, so the page reads the photos itself and sends what it found (reading.put)
+
+const PHONE_READING = {
+  store: 'Corner Market', date: '2026-11-19', tax_cents: 58, tip_cents: null, total_cents: 1540,
+  items: [
+    { description: 'BANANAS', qty: null, amount_cents: 136, category_guess: 'Groceries', unsure: false },
+    { description: 'WHOLE MILK 1GAL', qty: null, amount_cents: 349, category_guess: 'Groceries', unsure: false },
+    { description: 'EGGS LARGE', qty: null, amount_cents: 398, category_guess: 'Groceries', unsure: false },
+    { description: 'PAPER TOWELS', qty: null, amount_cents: 699, category_guess: 'Household', unsure: false },
+    { description: 'COUPON', qty: null, amount_cents: -100, category_guess: 'Household', unsure: false },
+  ],
+};
+const put = (g: FakeGoogle & { session: string }, receipt_id: string, reading: unknown, revision = '', photos_read = 1) =>
+  g.call(g.session, 'reading.put', { receipt_id, revision, reading, photos_read });
+
+test('the list says which reader runs, and never the key', () => {
+  const g = ready();
+  const list = g.call(g.session, 'list');
+  assert.equal(list.data.reader, 'claude');
+  assert.ok(!JSON.stringify(list).includes(KEY));
+  // The owner removes the key in the Sheet menu: straight back to the phone.
+  assert.equal(g.gas.setReaderKey_(''), '');
+  assert.equal(g.call(g.session, 'list').data.reader, 'phone');
+  const none = ready('');
+  assert.equal(none.call(none.session, 'list').data.reader, 'phone');
+});
+
+test('a phone reading is written as Claude\'s is: a draft that waits for a person, marked phone-ok', () => {
+  const g = ready('');
+  const r = id();
+  add(g, r);
+  const a = put(g, r, PHONE_READING);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(g.reader.requests.length, 0, 'nothing is sent to Claude');
+  assert.deepEqual([a.data.receipt.store, a.data.receipt.date, a.data.receipt.total_cents, a.data.receipt.extra_cents, a.data.receipt.reading], ['Corner Market', '2026-11-19', 1540, 58, 'phone-ok']);
+  assert.deepEqual([a.data.written, a.data.photos_sent, a.data.photos_left], [true, 1, 0]);
+  assert.equal(a.data.receipt.checked_at, '');
+  assert.equal(a.data.receipt.paid_by, '');
+  assert.equal(a.data.items.length, 5);
+  assert.deepEqual(g.at('Status'), ['Needs finishing']);
+  assert.deepEqual(g.at('Reading'), ['phone-ok']);
+});
+
+test('a phone reading that does not add up is phone-partly; what it is unsure of stays doubtful; card numbers go', () => {
+  const g = ready('');
+  const r = id();
+  add(g, r);
+  const items = [...PHONE_READING.items.slice(0, 4), { description: 'VISA 4111111111111111', qty: null, amount_cents: 99, category_guess: 'Toys', unsure: true }];
+  const a = put(g, r, { ...PHONE_READING, items });
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.data.receipt.reading, 'phone-partly');
+  const last = a.data.items[4];
+  assert.equal(last.unsure, true);
+  assert.equal(last.category, 'Other', 'only the household\'s own category names');
+  assert.ok(!JSON.stringify(g.tab('Items').grid).includes('4111111111111111'));
+  assert.ok(!JSON.stringify(a).includes('4111111111111111'));
+});
+
+test('a phone reading never overwrites a saved receipt or a newer save, and nothing read is a failed reading', () => {
+  const g = ready('');
+  const r = id();
+  add(g, r);
+  const s = g.call(g.session, 'receipt.save', { receipt: input(r, { total_cents: 999 }), items: [], based_on: '', revision: id() });
+  assert.equal(s.ok, true, JSON.stringify(s));
+  assert.equal(put(g, r, PHONE_READING).error.code, 'BAD_REQUEST');
+  assert.deepEqual(g.at('Total'), [9.99]);
+  // Nothing found: told so, and marked failed on a receipt nobody filled in.
+  const r2 = id();
+  add(g, r2);
+  assert.equal(put(g, r2, null, '', 1).error.code, 'READER_FAILED');
+  assert.equal(put(g, r2, { store: null, date: null, tax_cents: null, tip_cents: null, total_cents: null, items: [] }).error.code, 'READER_FAILED');
+  assert.equal(g.call(g.session, 'list').data.receipts.find((x: Receipt) => x.receipt_id === r2).reading, 'failed');
+  // An answer for an older revision is not written.
+  const r3 = id();
+  add(g, r3);
+  const b = put(g, r3, PHONE_READING, 'some-other-revision');
+  assert.equal(b.ok, true);
+  assert.equal(b.data.written, false);
+  assert.equal(put(g, 'not-an-id', PHONE_READING).error.code, 'BAD_REQUEST');
+  assert.equal(put(g, id(), PHONE_READING).error.code, 'NOT_FOUND');
+});

@@ -22,7 +22,7 @@ export function owesLine(whose: string, payer: string, owed: number | null): str
  * changed: something was picked or typed here. toItems: show the items so they can be given to one person.
  * Call sync after anything else on the form changes.
  */
-export function whoseBlock(d: Draft, changed: () => void, toItems: () => void): { el: HTMLElement; sync: () => void } {
+export function whoseBlock(d: Draft, changed: () => void, toItems: () => void): { el: HTMLElement; sync: () => void; askPayer: () => void } {
   let out = false; // what was typed cannot be a part of the total
   const touched = () => { changed(); sync(); };
 
@@ -31,6 +31,7 @@ export function whoseBlock(d: Draft, changed: () => void, toItems: () => void): 
     pickWhose(d, v);
     touched();
   });
+  const paidNote = h('p', { class: 'err', id: 'fpaiderr', role: 'alert' });
   const paid = h('select', { id: 'fpaid', onchange: () => { pickPayer(d, paid.value as Payer); touched(); } },
     h('option', { value: '' }, 'Choose who paid'), h('option', { value: 'Sarah' }, 'Sarah'), h('option', { value: 'Michael' }, 'Michael'));
 
@@ -54,6 +55,11 @@ export function whoseBlock(d: Draft, changed: () => void, toItems: () => void): 
   function sync(all = false) {
     whose.sync();
     paid.value = d.rest.paid_by;
+    if (d.rest.paid_by) {
+      paid.removeAttribute('aria-invalid');
+      paid.removeAttribute('aria-describedby');
+      paidNote.textContent = '';
+    }
     const { receipt, settled } = moneyOf(d);
     const T = receipt.total_cents;
     split.hidden = d.rest.for !== 'Split';
@@ -79,7 +85,15 @@ export function whoseBlock(d: Draft, changed: () => void, toItems: () => void): 
   return {
     el: h('div', { class: 'whose' },
       h('h2', { class: 'q' }, 'Whose is it?'), whose.el, split,
-      h('div', { class: 'paidrow' }, h('label', { for: 'fpaid' }, 'Who paid?'), paid, owes)),
+      h('div', { class: 'paidrow' }, h('label', { for: 'fpaid' }, 'Who paid?'), paid, paidNote, owes)),
     sync: () => sync(),
+    /** Save needs Who paid: say so where it is chosen, and go there. */
+    askPayer: () => {
+      paid.setAttribute('aria-invalid', 'true');
+      paid.setAttribute('aria-describedby', 'fpaiderr');
+      paidNote.textContent = 'Choose who paid to save';
+      paid.focus();
+      paid.scrollIntoView({ block: 'center' });
+    },
   };
 }
