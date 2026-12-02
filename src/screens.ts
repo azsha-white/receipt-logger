@@ -4,14 +4,14 @@ import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
   addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, hasReplaced, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
   itemsByReceipt, markPaidBack, photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, retake, rows, S, saveDraft, typeInstead, undoPaidBack,
-  undoRetake, untouched,
+  readingDraft, undoRetake, untouched,
   type Row, type ShownPhoto,
 } from './state.ts';
 import {
   batches, counted, finder, isPreset, netText, owing, partOf, range, rangeText, report, WHEN, type Counted, type Person, type Preset, type Report,
 } from './report.ts';
 import {
-  asDollars, badAmounts, blankItem, dayAdded, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, noDateRead, offeredTotal, readBy, readingOf, readStatus,
+  asDollars, badAmounts, blankItem, dayAdded, doubtfulItem, dropMark, fillFromReading, learnedCount, readBefore, useRead, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, noDateRead, offeredTotal, readBy, readingOf, readStatus,
   stillMissing, type Draft, type DraftItem,
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
@@ -616,7 +616,7 @@ function formScreen(id: string): HTMLElement {
   const field = (key: 'store' | 'date' | 'total' | 'extra', label: string, props: Record<string, unknown> = {}) => {
     const input = h('input', {
       id: 'f' + key, value: d[key], autocomplete: 'off', ...props,
-      oninput: () => { d[key] = input.value; touched(); },
+      oninput: () => { d[key] = input.value; if (key === 'store') dropMark(d, 'store'); touched(); },
     });
     return { input, label: h('label', {}, label, input) };
   };
@@ -634,6 +634,30 @@ function formScreen(id: string): HTMLElement {
     f.total.input.focus();
   });
   const useLine = h('p', { class: 'useline' }, use, h('span', { class: 'quiet' }, ' Items plus tax and tip'));
+
+  // Filled in from an earlier fix at this store: a green mark, what was read, and a way back to it.
+  const learnNote = h('p', { class: 'learnnote', role: 'status' });
+  const storeChip = h('span', { class: 'lchip' }, 'Learned');
+  f.store.label.insertBefore(storeChip, f.store.input);
+  const storeReadAs = h('p', { class: 'readas full' });
+  const readAs = (was: string, what: string, back: () => void) =>
+    [`${what} "${was}". `, button('Use what was read', 'readlink', back, { 'aria-label': 'Use what was read, ' + was })];
+  function drawLearned() {
+    const n = learnedCount(d);
+    learnNote.hidden = !n;
+    learnNote.textContent = `${n === 1 ? '1 thing' : n + ' things'} filled in from your past fixes. Check the ${n === 1 ? 'one' : 'ones'} marked Learned.`;
+    const was = readBefore(d, 'store');
+    f.store.input.classList.toggle('learned', was !== undefined);
+    storeChip.hidden = storeReadAs.hidden = was === undefined;
+    if (was !== undefined) {
+      storeReadAs.replaceChildren(...readAs(was, 'Read as', () => {
+        useRead(d, 'store');
+        f.store.input.value = d.store;
+        touched();
+        f.store.input.focus();
+      }));
+    }
+  }
 
   const mark = (input: HTMLInputElement, bad: boolean) => { if (bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); };
   const badNote = h('p', { class: 'err' });
@@ -676,6 +700,7 @@ function formScreen(id: string): HTMLElement {
         h('p', {}, `You may have added this one already: ${other.store}, ${shortDay(other.date)}, ${formatMoney(other.total_cents ?? 0)}. You can keep both.`),
         deleteLink(id, 'Throw this one away'))] : []));
     }
+    drawLearned();
     itemHints.forEach((fn) => fn());
     badNote.textContent = bad ? `${bad === 1 ? 'One amount does' : bad + ' amounts do'} not look like money, like 12.50. You can still save.` : '';
   }
@@ -750,12 +775,26 @@ function formScreen(id: string): HTMLElement {
         return h('li', { class: 'gone' }, h('span', {}, (it.description.trim() || 'Item') + ' deleted'),
           button('Undo', 'link', () => { it.gone = false; touched(); drawItems(); }, { 'aria-label': 'Undo, bring back ' + name() }));
       }
-      const what = h('input', { id: 'n' + at, value: it.description, autocomplete: 'off', oninput: () => { it.description = what.value; del.setAttribute('aria-label', 'Delete ' + name()); touched(); } });
+      const wasName = readBefore(d, 'name', it);
+      const wasCat = readBefore(d, 'category', it);
+      const nameChip = wasName !== undefined ? h('span', { class: 'lchip' }, 'Learned') : null;
+      const nameReadAs = wasName !== undefined ? h('p', { class: 'readas full' }, ...readAs(wasName, 'Read as', () => { useRead(d, 'name', it); touched(); drawItems(); })) : null;
+      const catReadAs = wasCat !== undefined ? h('p', { class: 'readas full' }, ...readAs(wasCat, 'Category learned, read as', () => { useRead(d, 'category', it); touched(); drawItems(); })) : null;
+      const what = h('input', { id: 'n' + at, value: it.description, autocomplete: 'off', class: wasName !== undefined ? 'learned' : undefined, oninput: () => {
+        it.description = what.value;
+        del.setAttribute('aria-label', 'Delete ' + name());
+        if (readBefore(d, 'name', it) !== undefined) { dropMark(d, 'name', it); what.classList.remove('learned'); nameChip?.remove(); nameReadAs?.remove(); }
+        touched();
+      } });
       const price = h('input', { id: 'p' + at, value: it.amount, inputmode: 'decimal', autocomplete: 'off', oninput: () => { it.amount = price.value; it.unsure = false; look(); touched(); } });
       const look = () => { mark(price, isBadAmount(it.amount)); price.classList.toggle('need', it.unsure || (!!d.read_at && !it.amount.trim() && !!it.description.trim())); };
       look();
       const names = categories();
-      const cat = h('select', { class: 'cat', id: 'c' + at, 'aria-label': 'Category', onchange: () => { it.category = cat.value; touched(); } },
+      const cat = h('select', { class: wasCat !== undefined ? 'cat learned' : 'cat', id: 'c' + at, 'aria-label': 'Category', onchange: () => {
+        it.category = cat.value;
+        if (readBefore(d, 'category', it) !== undefined) { dropMark(d, 'category', it); cat.classList.remove('learned'); catReadAs?.remove(); }
+        touched();
+      } },
         ...(names.includes(it.category) ? names : [it.category, ...names]).map((c) => h('option', { value: c }, c)));
       cat.value = it.category;
       const del = button('Delete', 'link', () => {
@@ -767,8 +806,8 @@ function formScreen(id: string): HTMLElement {
       const who = choice('Who is it for?', 'seg3', [['Both', 'Both'], ['Sarah', 'Sarah'], ['Michael', 'Michael']] as const, () => it.for, (v) => { giveItem(d, it, v); touched(); });
       const forw = h('div', { class: 'forw' }, h('span', {}, 'Who is it for?'), who.el);
       itemHints.push(() => { forw.hidden = d.rest.for !== 'Split'; who.sync(); });
-      return h('li', { class: it.unsure ? 'open unsure' : 'open' }, h('label', {}, 'Item', what), h('label', { class: 'amt' }, 'Price', price),
-        it.unsure && it !== doubt ? h('small', { class: 'full' }, 'Not sure we read this price right.') : null, cat, del, forw);
+      return h('li', { class: it.unsure ? 'open unsure' : 'open' }, h('label', {}, 'Item', nameChip, what), h('label', { class: 'amt' }, 'Price', price), nameReadAs,
+        it.unsure && it !== doubt ? h('small', { class: 'full' }, 'Not sure we read this price right.') : null, cat, catReadAs, del, forw);
     });
     list.replaceChildren(...drawn.filter((_, at) => d.items[at] !== doubt));
     if (doubt) drawDoubt(drawn[d.items.indexOf(doubt)]!);
@@ -822,7 +861,7 @@ function formScreen(id: string): HTMLElement {
   function arrived() {
     if (box.inert) return;
     const r = receiptOf(id);
-    if (r && !r.checked_at && readingOf(r) && readingOf(r) !== d.read_at && draftFor(id) !== d) fillFromReading(d, base, draftOf(r, itemsOf(id)));
+    if (r && !r.checked_at && readingOf(r) && readingOf(r) !== d.read_at && draftFor(id) !== d) fillFromReading(d, base, readingDraft(r));
     drawReadNote();
     if ((d.read_at ?? '') === seen) return;
     seen = d.read_at ?? '';
@@ -869,8 +908,8 @@ function formScreen(id: string): HTMLElement {
 
   box.append(
     title(!before && !photosOf(id).length ? 'Type it in' : !before || !before.checked_at ? (d.read_at ? 'Check it, then save' : 'Fill it in, then save') : stillMissing(before).length ? 'Finish this receipt' : 'Change this receipt'),
-    notice, readNote, missed, twice, photoBlock(id, true, !before?.checked_at && !d.read_at),
-    h('div', { class: 'fields' }, f.store.label, f.date.label, dateNote, f.total.label, useLine, f.extra.label),
+    notice, readNote, learnNote, missed, twice, photoBlock(id, true, !before?.checked_at && !d.read_at),
+    h('div', { class: 'fields' }, f.store.label, storeReadAs, f.date.label, dateNote, f.total.label, useLine, f.extra.label),
     h('h2', { class: 'itemhead' }, 'Items'), off, doubtBox, foldLine, list, addItem, badNote,
     whose.el,
     h('div', { class: 'savebar' }, saveButton),

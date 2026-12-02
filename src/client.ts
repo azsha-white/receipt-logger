@@ -2,7 +2,7 @@
 // Holds the session token of this device and forgets it as soon as the script says SIGN_IN.
 import { APPS_SCRIPT_URL } from './config.ts';
 import { isScriptUrl, post, type ApiError } from './api.ts';
-import type { Item, PhotoEntry, Receipt, ReceiptInput } from './shared/receipts.js';
+import type { Item, LearnedRule, PhotoEntry, Receipt, ReceiptInput } from './shared/receipts.js';
 import type { PaidBackRow } from './report.ts';
 import type { RawReading } from './phone-reading.ts';
 
@@ -16,14 +16,16 @@ export const isSetUp = import.meta.env.DEV || isScriptUrl(APPS_SCRIPT_URL);
 export type SavedItem = Item & { receipt_id: string };
 export type ListData = { receipts: Receipt[]; items: SavedItem[]; photos: PhotoEntry[]; paid_back: PaidBackRow[]; categories: string[]; sheet_url: string;
   /** Which reader runs: Claude in the script when the owner set a key, else this phone. Never the key itself. */
-  reader?: 'claude' | 'phone' };
+  reader?: 'claude' | 'phone';
+  /** Fixes learned from earlier Saves (the Learned tab), oldest first. Missing from a script older than this page. */
+  learned?: LearnedRule[] };
 type Actions = {
   'sign_in': [{ passcode: string; nonce: string }, { session: string }];
   'list': [Record<string, never>, ListData];
   'photo.add': [{ receipt_id: string; photo_id: string; order: number; mime: string; base64: string }, { saved: boolean }];
   'photo.get': [{ photo_id: string }, { mime: string; base64: string }];
   'photo.delete': [{ photo_id: string }, { receipt_deleted: boolean }];
-  'receipt.save': [{ receipt: ReceiptInput; items: Item[]; based_on: string; revision: string }, { receipt: Receipt; items: SavedItem[] }];
+  'receipt.save': [{ receipt: ReceiptInput; items: Item[]; based_on: string; revision: string }, { receipt: Receipt; items: SavedItem[]; learned?: LearnedRule[] }];
   'receipt.delete': [{ receipt_id: string }, { deleted: boolean }];
   'read': [{ receipt_id: string }, { receipt: Receipt; items: SavedItem[]; written: boolean; photos_sent: number; photos_left: number }];
   'reading.put': [{ receipt_id: string; revision: string; reading: RawReading | null; photos_read: number }, { receipt: Receipt; items: SavedItem[]; written: boolean; photos_sent: number; photos_left: number }];

@@ -134,6 +134,7 @@ function actionList_() {
       return { batch_id: readText(r[0]), receipt_id: readText(r[1]), amount_cents: readMoneyCell(r[2]).cents || 0, date: isDate_(r[3]) ? t.dayOf(r[3]) : readText(r[3]) };
     }),
     categories: categoryNames_(t.ss),
+    learned: learnedRules_(openLearned_(t.ss)),
     sheet_url: t.ss.getUrl(),
     reader: readerName_()
   };
@@ -171,6 +172,9 @@ function actionReceiptSave_(p) {
 
     var now = new Date().toISOString();
     var before = found ? found.receipt : null;
+    // The first Save of a read receipt teaches what was fixed: what the reader wrote is still in the rows here.
+    var read = before && !before.checked_at && /^(phone-)?(ok|partly)$/.test(before.reading)
+      ? { store: before.store, items: itemsOf_(t, before.receipt_id) } : null;
     var receipt = cleanReceipt(input);
     if (before) receipt.source = before.source;
     receipt.checked_at = before && before.checked_at ? before.checked_at : now;
@@ -201,8 +205,74 @@ function actionReceiptSave_(p) {
     if (found) writeRow_(t.receipts, found.index, row);
     else appendRows_(t.receipts, [row]);
     SpreadsheetApp.flush();
-    return { receipt: receipt, items: items };
+    var learned = read ? learn_(t.ss, read, { store: receipt.store, items: items }, now) : null;
+    return learned ? { receipt: receipt, items: items, learned: learned } : { receipt: receipt, items: items };
   });
+}
+
+/** The Learned tab, or null when the Sheet has none yet (set up before it) or its header was changed: nothing is learned then. */
+function openLearned_(ss) {
+  var sheet = ss.getSheetByName(TAB_LEARNED);
+  if (!sheet) return null;
+  var width = HEADERS[TAB_LEARNED].length;
+  var values = sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), Math.max(sheet.getLastColumn(), width)).getValues();
+  if (checkHeaders(TAB_LEARNED, values[0], HEADERS[TAB_LEARNED])) return null;
+  return { name: TAB_LEARNED, sheet: sheet, rows: values.slice(1) };
+}
+
+/** The rules for the page, oldest first, so that of two with the same key the newer wins. */
+function learnedRules_(tab) {
+  if (!tab) return [];
+  return tab.rows.map(function (r) {
+    return { kind: readText(r[0]), store: readText(r[1]), read: readText(r[2]), use: readText(r[3]), at: readText(r[6]) };
+  }).filter(function (r) {
+    return (r.kind === 'store' || r.kind === 'item' || r.kind === 'category') && r.read && r.use;
+  }).sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; }).map(function (r) {
+    return { kind: r.kind, store: r.store, read: r.read, use: r.use };
+  });
+}
+
+function learnedRow_(kind, store, read, use, kept, changed, at) {
+  return [textCell(kind), textCell(store), textCell(read), textCell(use), kept, changed, textCell(at)];
+}
+
+/**
+ * Under the lock, after the receipt is written. Writes what learnedChanges says; returns the rules as they are now, or
+ * null when there is no Learned tab. A problem here never undoes or fails the Save.
+ */
+function learn_(ss, read, saved, now) {
+  try {
+    var tab = openLearned_(ss);
+    if (!tab) return null;
+    var ops = learnedChanges(read, saved, learnedRules_(tab));
+    var keyOf = function (r) { return learnRuleKey(readText(r[0]), readText(r[1]), readText(r[2])); };
+    ops.forEach(function (op) {
+      var key = learnRuleKey(op.kind, op.store, op.read);
+      var at = [];
+      tab.rows.forEach(function (r, i) { if (keyOf(r) === key) at.push(i); });
+      at.sort(function (a, b) { return readText(tab.rows[a][6]) < readText(tab.rows[b][6]) ? -1 : 1; });
+      var last = at.length ? at[at.length - 1] : -1;
+      if (op.op === 'delete') deleteRows_(tab, at);
+      else if (op.op === 'add' || last < 0) appendRows_(tab, [learnedRow_(op.kind, op.store, op.read, op.use, 0, 0, now)]);
+      else {
+        var r = tab.rows[last];
+        var kept = (Number(r[4]) || 0) + (op.op === 'kept' ? 1 : 0);
+        var changed = (Number(r[5]) || 0) + (op.op === 'changed' ? 1 : 0);
+        writeRow_(tab, last, learnedRow_(readText(r[0]), readText(r[1]), readText(r[2]), op.use, kept, changed, now));
+      }
+    });
+    var filled = [];
+    tab.rows.forEach(function (r, i) { if (readText(r[0])) filled.push(i); });
+    if (filled.length > MAX_LEARNED) {
+      filled.sort(function (a, b) { return readText(tab.rows[a][6]) < readText(tab.rows[b][6]) ? -1 : readText(tab.rows[a][6]) > readText(tab.rows[b][6]) ? 1 : a - b; });
+      deleteRows_(tab, filled.slice(0, filled.length - MAX_LEARNED));
+    }
+    if (ops.length) SpreadsheetApp.flush();
+    return learnedRules_(tab);
+  } catch (err) {
+    console.error(err && err.stack ? err.stack : err);
+    return null;
+  }
 }
 
 /**

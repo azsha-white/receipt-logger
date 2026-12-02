@@ -464,7 +464,7 @@ test('1.13 a new Sheet, and M0 tabs with nothing but test rows, become schema 2;
   for (const g of [makeGoogle(), m0([]), m0(['TEST ROW (M0)', 'TEST ROW (M0)'])]) {
     const migrated = !!g.ss.getSheetByName('Settings');
     g.gas.setup();
-    assert.deepEqual(g.sheets.map((s) => s.name).sort(), ['Categories', 'Items', 'Paid back', 'Photos', 'Receipts', 'Settings']);
+    assert.deepEqual(g.sheets.map((s) => s.name).sort(), ['Categories', 'Items', 'Learned', 'Paid back', 'Photos', 'Receipts', 'Settings']);
     assert.equal(g.tab('Receipts').grid.length, 1);
     assert.equal(g.tab('Receipts').grid[0].length, 25);
     assert.equal(g.tab('Receipts').grid[0][15], 'Status');

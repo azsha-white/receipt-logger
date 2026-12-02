@@ -2,14 +2,14 @@
 import { call, CallError, type ListData, type SavedItem } from './client.ts';
 import { browserStore, createQueue, type Waiting } from './queue.ts';
 import { fromBase64, readyToSend, toBase64 } from './files.ts';
-import { draftOf, fillFromReading, isBlank, newDraft, readingOf, sameTyping, toSave, type Draft } from './draft.ts';
+import { fillFromReading, isBlank, newDraft, readDraft, readingOf, sameTyping, toSave, type Draft } from './draft.ts';
 import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
 import { afterClaude, firstReader, photoToRetake } from './reader-pick.ts';
 
 export const S: ListData & { loaded: boolean; problem: string } =
-  { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', reader: undefined, loaded: false, problem: '' };
+  { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', reader: undefined, learned: [], loaded: false, problem: '' };
 
 export const newId = () => newUlid(Date.now(), () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32);
 export const receiptOf = (id: string): Receipt | undefined => S.receipts.find((r) => r.receipt_id === id);
@@ -45,7 +45,7 @@ async function load() {
     } while (before !== changes);
     Object.assign(S, {
       receipts: data.receipts, items: data.items, photos: data.photos, paid_back: data.paid_back ?? [], categories: data.categories,
-      sheet_url: data.sheet_url ?? '', reader: data.reader, loaded: true, problem: '',
+      sheet_url: data.sheet_url ?? '', reader: data.reader, learned: data.learned ?? [], loaded: true, problem: '',
     });
   } catch (err) {
     S.problem = err instanceof Error ? err.message : String(err);
@@ -177,10 +177,13 @@ function writeDrafts() {
 }
 export const draftFor = (id: string): Draft | undefined => (Object.hasOwn(drafts, id) ? drafts[id] : undefined);
 
+/** A receipt as its form opens, with what earlier fixes at this store fill in while it is an unsaved reading. */
+export const readingDraft = (r: Receipt): Draft => readDraft(r, itemsOf(r.receipt_id), S.learned ?? [], categories());
+
 /** The form as it is before anyone types. A photo alone has no date: today would only be a guess. */
 export function untouched(id: string): Draft {
   const r = receiptOf(id);
-  if (r) return draftOf(r, itemsOf(id));
+  if (r) return readingDraft(r);
   const photo = photosOf(id).length > 0;
   return newDraft(id, photo ? 'photo' : 'typed', photo ? '' : today());
 }
@@ -374,7 +377,7 @@ function takeReading(id: string, old: Draft) {
   const r = receiptOf(id);
   const d = draftFor(id);
   if (!r || !d || r.checked_at || !readingOf(r) || d.read_at === readingOf(r)) return;
-  fillFromReading(d, old, draftOf(r, itemsOf(id)));
+  fillFromReading(d, old, readingDraft(r));
   if (sameTyping(d, untouched(id))) delete drafts[id];
   writeDrafts();
 }
@@ -427,6 +430,7 @@ export async function saveDraft(d: Draft): Promise<Receipt> {
     reply = await sendDraft(d);
   }
   const { receipt, items } = reply;
+  if (reply.learned) S.learned = reply.learned;
   changes++;
   S.receipts = [...S.receipts.filter((r) => r.receipt_id !== receipt.receipt_id), receipt];
   S.items = [...S.items.filter((i) => i.receipt_id !== receipt.receipt_id), ...items];

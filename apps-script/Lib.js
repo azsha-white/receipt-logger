@@ -14,6 +14,8 @@ var TAB_PHOTOS = 'Photos';
 var TAB_PAID_BACK = 'Paid back';
 var TAB_SETTINGS = 'Settings';
 var TAB_CATEGORIES = 'Categories';
+/** Fixes the app learned (Shared.js learnedChanges). Optional: a Sheet set up before it works without, and setup adds it. */
+var TAB_LEARNED = 'Learned';
 
 /** Row 1 of every tab. Checked before every write. */
 var HEADERS = {
@@ -25,7 +27,8 @@ var HEADERS = {
   'Photos': ['Photo ID', 'Receipt ID', 'Order', 'File ID', 'Type', 'Link', 'Added at'],
   'Paid back': ['Batch ID', 'Receipt ID', 'Amount', 'Date'],
   'Settings': ['Key', 'Value', 'Notes'],
-  'Categories': ['Name', 'Keywords', 'Active']
+  'Categories': ['Name', 'Keywords', 'Active'],
+  'Learned': ['Kind', 'Store', 'Read as', 'Use', 'Kept', 'Changed', 'Updated']
 };
 
 /** First derived column of Receipts (1-based): everything from here on is rewritten by the script. */

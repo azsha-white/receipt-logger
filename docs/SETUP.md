@@ -36,6 +36,12 @@ What you need:
 
 If it says **"Setup stopped and changed nothing"**, a tab holds rows it does not know. Nothing was touched. Send the message to whoever looks after the program.
 
+**Already set up before the Learned tab?** Run **setup** once more the same way. It adds the **Learned** tab and keeps every receipt, item and photo as they are. Until then everything works; the page just does not learn.
+
+### The Learned tab
+
+When you fix a store name, an item name or a category in a receipt the page read, and Save it, the Sheet keeps that fix in the **Learned** tab. The next time a photo from that store is read, on either phone, the page fills in your fix and marks it **Learned** in green, with what was read underneath and a **Use what was read** link. It learns only names and categories, never amounts, dates, whose it is or who paid. To forget a fix, tap **Use what was read** and Save, or delete its row in the **Learned** tab. Leave row 1 of the tab as it is.
+
 ## Part 4. Set the household passcode (2 minutes)
 
 Do this part yourself, on your own computer, signed in to your own Google account (the one that owns the Sheet). Type the passcode yourself. Nobody else sees it, including anyone helping you set up: if someone is helping, they step away for these two minutes, and you never send it to them or paste it into a chat.
@@ -68,7 +74,7 @@ Share the Sheet as **Viewer**. Do **not** make the other person an **Editor**: a
 
 The key is optional. Without it, photos are read on the phone itself, free: the page reads the printed text and picks out the store, date, total, tax and tip and the items, and marks what it is unsure of. Nothing leaves the phone for that, and the first reading downloads about 7 MB once (the phone keeps it). It works best on clear, flat, well-lit receipts; a crumpled or dark photo often leaves fields to type in.
 
-With a key, Claude reads them instead, which is better on hard photos: Claude Haiku reads it, and Claude Sonnet tries once more only when the prices do not add up. That costs well under a cent for most receipts (about 15 cents to $1 a month at three receipts a day). If the key stops working or the money runs out, the next photo is simply read on the phone again. The form looks the same either way, with a small line under the title: "Read on this phone" or "Read by Claude".
+With a key, Claude reads them instead, which is better on hard photos: Claude Haiku reads it, and Claude Sonnet tries once more only when the prices do not add up. That costs well under a cent for most receipts (a few cents to about $2 a month at three receipts a day, estimated). If the key stops working or the money runs out, the next photo is simply read on the phone again. The form looks the same either way, with a small line under the title: "Read on this phone" or "Read by Claude".
 
 1. Go to **https://console.anthropic.com**, make an account that pays per use (a Claude Pro or Max subscription cannot be used for this), and add a card.
 2. Under **Limits**, set the monthly spending limit to **$5**, and leave automatic reload off. Anthropic stops answering above it, so the page can never spend more.

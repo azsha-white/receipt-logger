@@ -1,7 +1,7 @@
 // What is being typed on a receipt form, before Save. Pure: no page, no storage.
 import {
-  difference, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
-  type Item, type Payer, type Receipt, type ReceiptInput, type Whose,
+  applyLearned, difference, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
+  type Item, type LearnedRule, type Payer, type Receipt, type ReceiptInput, type Whose,
 } from './shared/receipts.js';
 import type { SavedItem } from './client.ts';
 
@@ -21,6 +21,11 @@ export type Draft = {
   read_at?: string;
   /** The saved version this typing started from. */
   based_on: string;
+  /**
+   * Boxes filled in from an earlier fix at this store (the Learned tab), each with what was read there, so the form
+   * can mark them and put the reading back. A box typed in loses its mark.
+   */
+  learned?: { store?: string; items?: Record<string, { name?: string; category?: string }> };
   /** Versions this form has sent, so a lost answer is not taken for the other person's change. */
   sent: string[];
 };
@@ -79,7 +84,7 @@ export const isBlank = (d: Draft) =>
 
 /** The same typing, whatever was sent before. */
 export const sameTyping = (a: Draft, b: Draft) => {
-  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, items: kept(d) });
+  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, learned: undefined, items: kept(d) });
   return bare(a) === bare(b);
 };
 
@@ -111,6 +116,70 @@ export function fillFromReading(d: Draft, old: Draft, read: Draft): void {
   for (const key of ['store', 'date', 'total', 'extra'] as const) if (!d[key].trim() || d[key] === old[key]) d[key] = read[key];
   if (noItems(d) || JSON.stringify(kept(d)) === JSON.stringify(old.items)) d.items = read.items;
   d.read_at = read.read_at ?? '';
+  // The learned marks go with the boxes that took the reading.
+  const marks: NonNullable<Draft['learned']> = {};
+  if (read.learned?.store !== undefined && d.store === read.store) marks.store = read.learned.store;
+  if (read.learned?.items && d.items === read.items) marks.items = read.learned.items;
+  d.learned = marks.store !== undefined || marks.items ? marks : undefined;
+}
+
+// ---- what earlier fixes fill in (learn from corrections)
+
+/**
+ * The form of a receipt as it opens: draftOf, and while it is a reading nobody saved yet, the store, item names and
+ * categories that were fixed before at this store, each marked with what was read. Never amounts, dates, whose it is,
+ * who paid or the split.
+ */
+export function readDraft(r: Receipt, items: SavedItem[], rules: LearnedRule[], categories?: string[]): Draft {
+  const d = draftOf(r, items);
+  if (r.checked_at || !readBy(r) || !rules.length) return d;
+  const fill = applyLearned(r.store, items, rules, categories);
+  const marks: NonNullable<Draft['learned']> = {};
+  if (fill.store) { d.store = fill.store.use; marks.store = fill.store.read; }
+  for (const it of d.items) {
+    const f = fill.items[it.item_id];
+    if (!f) continue;
+    const m: { name?: string; category?: string } = {};
+    if (f.name) { it.description = f.name.use; m.name = f.name.read; }
+    if (f.category) { it.category = f.category.use; m.category = f.category.read; }
+    (marks.items ??= {})[it.item_id] = m;
+  }
+  if (marks.store !== undefined || marks.items) d.learned = marks;
+  return d;
+}
+
+export type LearnedBox = 'store' | 'name' | 'category';
+/** What was read in a box that was filled in from an earlier fix, or undefined when it is not marked. */
+export function readBefore(d: Draft, box: LearnedBox, it?: DraftItem): string | undefined {
+  if (box === 'store') return d.learned?.store;
+  return it ? d.learned?.items?.[it.item_id]?.[box] : undefined;
+}
+/** The box was typed in: it is no longer a learned fill. */
+export function dropMark(d: Draft, box: LearnedBox, it?: DraftItem): void {
+  if (!d.learned) return;
+  if (box === 'store') delete d.learned.store;
+  else if (it && d.learned.items?.[it.item_id]) {
+    delete d.learned.items[it.item_id]![box];
+    if (!Object.keys(d.learned.items[it.item_id]!).length) delete d.learned.items[it.item_id];
+    if (!Object.keys(d.learned.items).length) delete d.learned.items;
+  }
+  if (d.learned.store === undefined && !d.learned.items) delete d.learned;
+}
+/** "Use what was read": the reading goes back in the box and its mark goes. Saved like that, the rule is forgotten. */
+export function useRead(d: Draft, box: LearnedBox, it?: DraftItem): void {
+  const was = readBefore(d, box, it);
+  if (was === undefined) return;
+  if (box === 'store') d.store = was;
+  else if (it && box === 'name') it.description = was;
+  else if (it) it.category = was;
+  dropMark(d, box, it);
+}
+/** How many boxes are filled in from earlier fixes. */
+export function learnedCount(d: Draft): number {
+  const items = d.learned?.items ?? {};
+  const live = new Set(kept(d).map((i) => i.item_id));
+  return (d.learned?.store !== undefined ? 1 : 0) +
+    Object.entries(items).reduce((n, [id, m]) => n + (live.has(id) ? Object.keys(m).length : 0), 0);
 }
 
 // ---- whose it is, the split, who paid

@@ -210,3 +210,9 @@ aside{background:#fff;border-radius:16px;padding:12px}
 .sniff{height:100px;margin:4px auto 0}
 .hop{height:120px}
 @media(min-width:900px){.banner{flex-basis:276px}.lie{height:110px}.sniff{height:120px}.hop{height:130px}.owtop .tibia{height:120px}.narrowonly{display:none}}
+/* Filled in from an earlier fix at this store (learn from corrections): green, apart from the orange "check this". */
+.learnnote{background:#e3f3ec;color:#14523a;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:17px}
+input.learned,select.learned{border-color:var(--ok);background:#f3fbf7}
+.lchip{display:inline-block;margin-left:8px;padding:0 9px;border-radius:99px;background:#e3f3ec;color:#14523a;font-size:13px;font-weight:800;vertical-align:1px}
+.readas{font-size:15px;color:var(--soft);margin:-4px 0 2px}
+.readlink{font-size:15px;min-height:44px;margin-left:2px;text-decoration:underline;text-underline-offset:3px;font-weight:700;color:var(--ink)}
