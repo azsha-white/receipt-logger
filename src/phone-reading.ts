@@ -63,7 +63,11 @@ export function amountAtEnd(text: string, style: MoneyStyle): Amount | null {
     const a = amountAtEnd(trimmed, style);
     return a && { ...a, sure: false };
   }
-  if (!/\d/.test(m[2]!)) return null;
+  if (!/\d/.test(m[2]!)) {
+    // "2.69 |": a table border or a speck read after the price, not part of it.
+    const cut = text.replace(/\s+[|\]§¦!]+\s*$/, '');
+    return cut === text ? null : amountAtEnd(cut, style);
+  }
   const raw = m[2]!;
   const fixed = raw.replace(/[OoDQlI|SsBZz]/g, (c) => DIGIT_LOOKALIKES[c] ?? c);
   const sure = fixed === raw;
@@ -105,7 +109,7 @@ const norm = (t: string) => t.toLowerCase().replace(/[0o](?=tal)/g, 'o').replace
 /** Lines that are not things bought: how it was paid, change, savings, counts. */
 const PAYMENT = /\b(cash|tunai|change|kembali(?:an)?|card|visa|master ?card|mastercard|amex|discover|debit|credit|tender(?:ed)?|paid|payment|bayar|pembayaran|e-?money|gopay|ovo|qris|auth(?:orization)?|approval|appr|ref(?:erence)?|acct|account|balance|points?|rewards?|you saved|saving|change due|rounding|pembulatan|items? sold|total items?|total qty|qty total|item count|no\. of items|jumlah item|kartu|debet|kredit)\b/;
 const SUBTOTAL = /\b(sub ?-?\s?total|subtotal|sub ttl|net total|subttl|sub jumlah)\b/;
-const TAX = /\b(tax|vat|gst|hst|pst|ppn|pb1|pb 1|pajak)\b/;
+const TAX = /\b(tax\d?|vat|gst|hst|pst|ppn|pb1|pb 1|pajak)\b/;
 const TIP = /\b(tip|gratuity|service(?: charge| chg| fee)?|svc(?: chg)?|serv\.? ?chg|srv chg)\b/;
 const CONTACT = /\b(tel|telp|phone|ph|fax|hp|wa|npwp|no\.? ?telp|call)\b/;
 /** Header lines that can end in a number: the cashier, the table, the bill number. */
@@ -350,7 +354,7 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     const other = PAYMENT.test(t) || SUBTOTAL.test(t) || totalRank(t) >= 3 || TAX.test(t) || TIP.test(t) || CONTACT.test(t) ||
       HEADER.test(t) || !!dateIn(line.text, '9999-12-31');
     // "4 @ 0.19" or "1.25 lb @ 2.99/lb" under an item: how many and at what price, never more to pay (gate L11).
-    if (last && !pending && qtyNote(line.text)) continue;
+    if (last && !pending && (qtyNote(line.text) || (indented(line) && a && /@\s*\$?\s*[\d.,]+\s*$/.test(line.text)))) continue;
     if (!a) {
       pending = letters >= 2 && !other && !NOT_STORE.test(t) && !ADDRESS.test(t) ? line : null;
       // A note under an item ("No Cheese", "2 @ 1.99") keeps the item above open for a discount below it.
@@ -366,7 +370,8 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
       continue;
     }
     if (other) { pending = null; last = null; continue; }
-    const start = splitQty(line.text.slice(0, a.at).replace(/(?:[Rr][Pp]\.?|IDR|\$)\s*$/, ''));
+    // A table border or speck read before the name ("| Coffee", "! 1 LRG DIET Coke", "I Cakes") is not part of it.
+    const start = splitQty(line.text.slice(0, a.at).replace(/(?:[Rr][Pp]\.?|IDR|\$)\s*$/, '').replace(/^\s*(?:[|!¦\[\]{}«»]+\s*|[Il]\s+(?=\d|\p{Lu}))+/u, ''));
     let { name, qty } = nameAndQty(start.name, start.qty);
     let conf = line.conf;
     const weighed = /^\s*\d+(?:[.,]\d+)?\s*(?:lb|lbs|kg|g|oz)\b|@|\/\s*(?:lb|kg)\b/i.test(name);
@@ -395,6 +400,13 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     last = { item, x: line.x };
   }
 
+  // The subtotal read as an item ("SUBTO 1g 39.99"): no subtotal line was read and the last item is the sum of all
+  // the ones above it.
+  const lastItem = items.at(-1);
+  if (lastItem && items.length >= 2 && subAt < 0) {
+    const above = items.slice(0, -1).reduce((n, it) => n + it.amount_cents, 0);
+    if (above === lastItem.amount_cents && (items.length >= 3 || /s\W?u?\W?b|t\W?o?\W?t|ttl/i.test(lastItem.description))) items.pop();
+  }
   const firstPrice = amounts.findIndex(Boolean);
   let date: string | null = null;
   for (const l of lines) if ((date = dateIn(l.text, latest))) break;

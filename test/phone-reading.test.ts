@@ -143,6 +143,28 @@ test('gate L11: a count or weight line under an item is information, never added
   for (const t of ['2 x Coke 3.00', '2% MILK 3.49', 'BANANA 0.76', '50% OFF -1.00']) assert.equal(qtyNote(t), false, t);
 });
 
+test('items round (batch 1 + 3): borders around a line, a subtotal read as an item, @-price modifiers, TAX1', () => {
+  // A table border after the price or before the name is not part of either.
+  assert.equal(amountAtEnd('| Coffee                           2.69 |', 'cents')?.cents, 269);
+  const yolk = readLines([X('YOLK', 0.3), X('I Cakes/Egg & Meat 9.99 |', 0.05), X('| Coffee 2.69 |', 0.05), X('SUBTOTAL: 12.68', 0.05), X('Sales Tax: 1.33', 0.05), X('TOTAL: 14.01', 0.05)], CATS, TODAY);
+  assert.deepEqual(yolk.items.map((i) => [i.description, i.amount_cents]), [['Cakes/Egg & Meat', 999], ['Coffee', 269]]);
+  const mc = readLines(L('MCDONALDS\n1 HASH BROWN 1.49\n! 1 LRG DIET Coke 1.89\nSUB TOTAL 3.38\nTOTAL 3.38'), CATS, TODAY);
+  assert.deepEqual(mc.items.map((i) => [i.description, i.qty]), [['HASH BROWN', 1], ['LRG DIET Coke', 1]]);
+  // No subtotal line was read and the last "item" is the sum of the others: it was the subtotal.
+  const lego = readLines(L('LEGO STORE\nSHIPWRECK HIDEOUT 29.99\nBRICK BOX 10.00\nSUBTO 1g 39.99\nSales Tax 3.30\nTOTAL 43.29'), CATS, TODAY);
+  assert.deepEqual(lego.items.map((i) => i.amount_cents), [2999, 1000]);
+  // ...but with a subtotal line read, an item that happens to equal the others stays.
+  const three = readLines(L('CAFE\nTEA 1.00\nSCONE 1.00\nSANDWICH 2.00\nSUBTOTAL 4.00\nTOTAL 4.00'), CATS, TODAY);
+  assert.equal(three.items.length, 3);
+  // "BEEF @ 1.49" indented under the pizza is already in its price.
+  const pp = readLines([X('PETER PIPER PIZZA', 0.3), X('1 LG THN PIZZA @ 8.80 10.29', 0.05), X('BEEF @ 1.49', 0.15), X('1 GARDEN SALAD @ 3.39 3.39', 0.05), X('Tax 1.17', 0.05), X('Amount Due 14.85', 0.05)], CATS, TODAY);
+  assert.deepEqual(pp.items.map((i) => i.amount_cents), [1029, 339]);
+  // TAX1 and TAX3 are tax, not things bought.
+  const gas = readLines(L('SPEEDWAY\nPOP 1.39\nGROCERY 4.29\nTAX1 0.10\nTAX3 0.46\nTOTAL 6.24'), CATS, TODAY);
+  assert.deepEqual(gas.items.map((i) => i.description), ['POP', 'GROCERY']);
+  assert.equal(gas.tax_cents, 56);
+});
+
 test('rule 3: item names exactly as printed, only the price taken off', () => {
   const r = readLines(L('KWIK STOP\nFF ANIMAL 3.50\nGV 2% MLK GAL 2.98\nTOTAL 6.48'), CATS, TODAY);
   assert.deepEqual(r.items.map((i) => i.description), ['FF ANIMAL', 'GV 2% MLK GAL']);
