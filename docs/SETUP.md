@@ -68,11 +68,11 @@ Share the Sheet as **Viewer**. Do **not** make the other person an **Editor**: a
 
 The key is optional. Without it, photos are read on the phone itself, free: the page reads the printed text and picks out the store, date, total, tax and tip and the items, and marks what it is unsure of. Nothing leaves the phone for that, and the first reading downloads about 7 MB once (the phone keeps it). It works best on clear, flat, well-lit receipts; a crumpled or dark photo often leaves fields to type in.
 
-With a key, Claude reads them instead, which is better on hard photos: Claude Haiku reads it, and Claude Sonnet tries once more only when the prices do not add up. That costs about a cent a receipt. The form looks the same either way, with a small line under the title: "Read on this phone" or "Read by Claude".
+With a key, Claude reads them instead, which is better on hard photos: Claude Haiku reads it, and Claude Sonnet tries once more only when the prices do not add up. That costs well under a cent for most receipts (about 15 cents to $1 a month at three receipts a day). If the key stops working or the money runs out, the next photo is simply read on the phone again. The form looks the same either way, with a small line under the title: "Read on this phone" or "Read by Claude".
 
 1. Go to **https://console.anthropic.com**, make an account that pays per use (a Claude Pro or Max subscription cannot be used for this), and add a card.
-2. Under **Limits**, set the monthly spending limit to **$5**. Anthropic stops answering above it, so the page can never spend more.
-3. Under **API keys**, make a key named "Receipt Logger" and copy it. It is shown once.
+2. Under **Limits**, set the monthly spending limit to **$5**, and leave automatic reload off. Anthropic stops answering above it, so the page can never spend more.
+3. Under **API keys**, make a new key used only for this, named "Receipt Logger", and copy it. It is shown once. Whoever owns the Sheet can see it in the script's settings; if it ever leaks, delete it at console.anthropic.com under API keys, make a new one, and paste the new one with Set reader key.
 4. In the Sheet click **Receipt Logger → Set reader key**, paste the key, and click OK. It is kept in the script only, never on the page or in the Sheet.
 5. On the page, add a photo of a receipt and tap **Read it**. **Pass:** after a few seconds the form is filled in and says what to check.
 

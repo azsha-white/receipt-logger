@@ -6,7 +6,7 @@ import { draftOf, fillFromReading, isBlank, newDraft, readingOf, sameTyping, toS
 import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
-import { afterClaude, firstReader } from './reader-pick.ts';
+import { afterClaude, firstReader, photoToRetake } from './reader-pick.ts';
 
 export const S: ListData & { loaded: boolean; problem: string } =
   { receipts: [], items: [], photos: [], paid_back: [], categories: [], sheet_url: '', reader: undefined, loaded: false, problem: '' };
@@ -320,10 +320,12 @@ export const hasReplaced = (id: string) => replaced.has(id);
 
 /**
  * Another photo for a receipt that could not be read clearly. The new photo is kept at once, as always; once it is in
- * Drive, the unclear photos are taken out (Undo puts them back) and the new one is read.
+ * Drive, the unclear photo is taken out (Undo puts it back) and the receipt is read again. Only that one photo goes:
+ * the other parts of a long receipt stay (see photoToRetake).
  */
 export async function retake(id: string, files: File[]): Promise<void> {
-  const old = photosOf(id).filter((p) => p.state !== 'elsewhere');
+  const one = photoToRetake(photosOf(id), MAX_READ_PHOTOS);
+  const old = one ? [one] : [];
   const bytes = await Promise.all(old.map((p) => photoBytes(p.photo_id).then(async (b) => ({ bytes: await b.arrayBuffer(), type: b.type }), () => null)));
   if (!(await addPhotos(id, files))) return;
   readings.delete(id);
@@ -348,7 +350,7 @@ export async function retake(id: string, files: File[]): Promise<void> {
   await readReceipt(id);
 }
 
-/** Undo "Take another photo": the unclear photos come back to the receipt. The new photo stays. */
+/** Undo "Take another photo": the unclear photo comes back to the receipt. The new photo stays. */
 export async function undoRetake(id: string): Promise<void> {
   const back = replaced.get(id);
   if (!back) return;

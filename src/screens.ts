@@ -798,7 +798,9 @@ function formScreen(id: string): HTMLElement {
       st?.phase === 'reading' ? [h('p', { class: 'quiet' }, 'Still reading your photo. What it finds fills in what is empty here.')] :
       st?.phase === 'unclear' ? [h('div', { class: 'warn retake' },
         h('p', {}, 'We could not read this one clearly.'),
-        h('p', { class: 'quiet' }, 'Another photo, flat and in good light, usually reads. It takes the place of this one.'),
+        h('p', { class: 'quiet' }, n > 1
+          ? 'Another photo of the last part, flat and in good light, usually reads. It takes the place of the last photo; the others stay.'
+          : 'Another photo, flat and in good light, usually reads. It takes the place of this one.'),
         button('Take another photo', 'main', () => pick((files) => void retake(id, files))),
         button('Type it in', 'second', () => { typeInstead(id); f.store.input.focus(); }))] :
       st?.phase === 'done' && !status ? [] :

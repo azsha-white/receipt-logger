@@ -222,6 +222,11 @@ export function categoryFor(text: string, categories: readonly string[]): string
 
 // ---- items
 
+/** A count or weight line with no name of its own: "4 @ 0.19", "2 x 1.99  3.98", "1.25 lb @ 2.99/lb". */
+const UNITS = /\b(?:lbs?|kg|g|oz|ea|each|pcs?)\b|[xX](?=\s*\d)/gi;
+export const qtyNote = (text: string) =>
+  /^\s*\d+(?:[.,]\d+)?\s*(?:lbs?|kg|g|oz|ea|pcs?)?\s*(?:@|[xX](?=\s*\d))/i.test(text) && (text.replace(UNITS, '').match(/\p{L}/gu) ?? []).length < 2;
+
 /** A count printed at the start, "2 x" or "2 @": the rest is the name. */
 function splitQty(text: string): { qty: number | null; name: string } {
   const m = /^\s*(\d{1,2})\s*(?:[xX@]|pcs?|ea)?\s+(?=\S*\p{L})/u.exec(text) ?? /^\s*(\d{1,2})[xX]\s*(?=\p{L})/u.exec(text);
@@ -344,6 +349,8 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     const letters = (line.text.match(/\p{L}/gu) ?? []).length;
     const other = PAYMENT.test(t) || SUBTOTAL.test(t) || totalRank(t) >= 3 || TAX.test(t) || TIP.test(t) || CONTACT.test(t) ||
       HEADER.test(t) || !!dateIn(line.text, '9999-12-31');
+    // "4 @ 0.19" or "1.25 lb @ 2.99/lb" under an item: how many and at what price, never more to pay (gate L11).
+    if (last && !pending && qtyNote(line.text)) continue;
     if (!a) {
       pending = letters >= 2 && !other && !NOT_STORE.test(t) && !ADDRESS.test(t) ? line : null;
       // A note under an item ("No Cheese", "2 @ 1.99") keeps the item above open for a discount below it.

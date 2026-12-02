@@ -1,7 +1,7 @@
 // Reading on the phone, the rules part (src/phone-reading.ts), on recorded text. The OCR itself runs only in a browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { amountAtEnd, moneyStyleOf, readLines, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
+import { amountAtEnd, moneyStyleOf, qtyNote, readLines, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
 import { judged, UNCLEAR_BELOW } from '../src/confidence.ts';
 import { cleanReading, readingAddsUp } from '../src/shared/receipts.js';
 
@@ -126,6 +126,21 @@ test('rule 2: discount, savings and weight lines indented under an item belong t
   ], CATS, TODAY);
   assert.deepEqual(r.items.map((i) => [i.description, i.amount_cents]), [['FF ANIMAL', 350], ['BANANAS', 100], ['YOGURT', 200]]);
   assert.equal(r.total_cents, 650); // BALANCE DUE is the total, not a payment line
+});
+
+test('gate L11: a count or weight line under an item is information, never added to its price', () => {
+  const r = readLines([
+    X('TRADER JOES', 0.3), X('11/28/2026 17:40', 0.3),
+    X('BANANA 0.76', 0.05), X('4 @ 0.19', 0.15),
+    X('APPLES 3.74', 0.05), X('1.25 lb @ 2.99/lb 3.74', 0.15),
+    X('BREAD 3.00', 0.05), X('2 x 1.50', 0.15), X('COUPON -0.50', 0.15),
+    X('MILK 3.49', 0.05), X('4 @ 0.19', 0.05),
+    X('SUBTOTAL 10.49', 0.05), X('TOTAL 10.49', 0.05),
+  ], CATS, TODAY);
+  assert.deepEqual(r.items.map((i) => [i.description, i.amount_cents]), [['BANANA', 76], ['APPLES', 374], ['BREAD', 250], ['MILK', 349]]);
+  assert.equal(r.total_cents, 1049);
+  for (const t of ['4 @ 0.19', '2 x 1.99  3.98', '1.25 lb @ 2.99/lb', '2.31 lb @ 0.59/lb   1.36']) assert.equal(qtyNote(t), true, t);
+  for (const t of ['2 x Coke 3.00', '2% MILK 3.49', 'BANANA 0.76', '50% OFF -1.00']) assert.equal(qtyNote(t), false, t);
 });
 
 test('rule 3: item names exactly as printed, only the price taken off', () => {

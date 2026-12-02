@@ -8,7 +8,7 @@ import {
   dayAdded, noDateRead, readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
 } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
-import { afterClaude, firstReader } from '../src/reader-pick.ts';
+import { afterClaude, firstReader, photoToRetake } from '../src/reader-pick.ts';
 import type { Receipt } from '../src/shared/receipts.js';
 
 test('only a deployed script address counts as set up', () => {
@@ -413,4 +413,13 @@ test('1.11 holding a receipt waits for its photo on the way and sends no more of
   await settle();
   assert.deepEqual(started, ['p1']);
   assert.equal(store.kept.size, 0);
+});
+
+test('gate L12: a retake replaces only the unclear photo, the last one read; the other parts stay', () => {
+  const p = (id: string, order: number, state = 'kept') => ({ photo_id: id, order, state });
+  assert.equal(photoToRetake([p('a', 1)], 20)?.photo_id, 'a');
+  assert.equal(photoToRetake([p('c', 3), p('a', 1), p('b', 2)], 20)?.photo_id, 'c');
+  assert.equal(photoToRetake([p('a', 1), p('b', 2), p('c', 3, 'elsewhere')], 20)?.photo_id, 'b');
+  assert.equal(photoToRetake([p('a', 1), p('b', 2), p('c', 3)], 2)?.photo_id, 'b'); // only the first 2 were read
+  assert.equal(photoToRetake([p('a', 1, 'elsewhere')], 20), null);
 });
