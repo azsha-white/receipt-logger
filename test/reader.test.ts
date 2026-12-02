@@ -356,6 +356,14 @@ test('2.10 the request names nobody; only photos, category names and the day go 
   assert.doesNotMatch(sent, /sarah|michael/i);
   assert.ok(!sent.includes(KEY) && !sent.includes(r) && !sent.includes('FAKE'));
   assert.match(promptOf(g.reader.requests[0]!.body), /Today is 2026-12-01/);
+  // Owner rules 2026-12-02: indented discount, savings, coupon and weight lines fold into the item above; names exactly
+  // as printed; no date printed is null, never made from other numbers.
+  const asked = promptOf(g.reader.requests[0]!.body);
+  assert.match(asked, /belongs to that item: fold it into the item above/);
+  assert.match(asked, /Never make such a line its own item/);
+  assert.match(asked, /exactly as printed \(FF ANIMAL stays FF ANIMAL\): never expand, correct, guess or tidy it/);
+  assert.match(asked, /null if no date is printed/);
+  assert.doesNotMatch(asked, /its own item with a negative amount/);
   const schema = (g.reader.requests[0]!.body.output_config.format as { type: string; schema: any });
   assert.equal(schema.type, 'json_schema');
   const closed = (s: any) => {

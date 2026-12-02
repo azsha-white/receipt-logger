@@ -2,15 +2,16 @@
 import { button, h, longDay, placeToast, shortDay, title, toast, today } from './dom.ts';
 import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
-  addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
-  itemsByReceipt, markPaidBack, photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, rows, S, saveDraft, undoPaidBack, untouched,
+  addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, hasReplaced, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
+  itemsByReceipt, markPaidBack, photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, retake, rows, S, saveDraft, typeInstead, undoPaidBack,
+  undoRetake, untouched,
   type Row, type ShownPhoto,
 } from './state.ts';
 import {
   batches, counted, finder, isPreset, netText, owing, partOf, range, rangeText, report, WHEN, type Counted, type Person, type Preset, type Report,
 } from './report.ts';
 import {
-  asDollars, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, offeredTotal, readBy, readingOf, readStatus,
+  asDollars, badAmounts, blankItem, dayAdded, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, noDateRead, offeredTotal, readBy, readingOf, readStatus,
   stillMissing, type Draft, type DraftItem,
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
@@ -636,6 +637,7 @@ function formScreen(id: string): HTMLElement {
 
   const mark = (input: HTMLInputElement, bad: boolean) => { if (bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); };
   const badNote = h('p', { class: 'err' });
+  const dateNote = h('small', { class: 'warn full', id: 'datenote' }, 'No date on the receipt, used the day it was added.');
   const missed = h('p', { class: 'warn', role: 'status' });
   const twice = h('div', { role: 'status' });
   const off = h('p', { class: 'warn', role: 'status' });
@@ -645,6 +647,11 @@ function formScreen(id: string): HTMLElement {
     useLine.hidden = offer === null;
     if (offer !== null) use.textContent = 'Use ' + asDollars(offer);
     for (const key of ['store', 'date', 'total'] as const) f[key].input.classList.toggle('need', !d[key].trim());
+    // No date printed: the day it was added stands in, marked until someone changes it or saves.
+    const r = receiptOf(id);
+    const dayIn = !!r && noDateRead(r) && d.date === dayAdded(r);
+    dateNote.hidden = !dayIn;
+    if (dayIn) f.date.input.classList.add('need');
     mark(f.total.input, isBadAmount(d.total));
     mark(f.extra.input, isBadAmount(d.extra));
     const bad = badAmounts(d);
@@ -781,7 +788,7 @@ function formScreen(id: string): HTMLElement {
     const st = readStateOf(id);
     const open = !r?.checked_at && n > 0;
     const left = st?.left || Math.max(0, n - MAX_READ_PHOTOS);
-    const now = JSON.stringify([open, r?.reading, st, left]);
+    const now = JSON.stringify([open, r?.reading, st, left, hasReplaced(id)]);
     if (now === noted) return;
     noted = now;
     const again = (text: string) => button(text, 'link', () => readNow(id));
@@ -789,9 +796,19 @@ function formScreen(id: string): HTMLElement {
     const failed = st?.phase === 'failed' ? st.text : status === 'failed' ? 'We could not read that one. Please type in what you see.' : '';
     readNote.replaceChildren(...(!open ? [] :
       st?.phase === 'reading' ? [h('p', { class: 'quiet' }, 'Still reading your photo. What it finds fills in what is empty here.')] :
+      st?.phase === 'unclear' ? [h('div', { class: 'warn retake' },
+        h('p', {}, 'We could not read this one clearly.'),
+        h('p', { class: 'quiet' }, 'Another photo, flat and in good light, usually reads. It takes the place of this one.'),
+        button('Take another photo', 'main', () => pick((files) => void retake(id, files))),
+        button('Type it in', 'second', () => { typeInstead(id); f.store.input.focus(); }))] :
+      st?.phase === 'done' && !status ? [] :
       failed ? [h('div', { class: 'warn' }, h('p', {}, failed), again('Try reading again'))] :
       status === 'partly' ? [again('Try reading again')] :
       status === 'ok' ? [] : [again('Read the photo')]));
+    if (open && hasReplaced(id)) {
+      readNote.append(h('p', { class: 'quiet' }, 'The unclear photo was taken out. ',
+        button('Undo', 'link', () => void undoRetake(id), { 'aria-label': 'Undo, bring back the unclear photo' })));
+    }
     if (open && left && r && readingOf(r)) readNote.append(h('p', { class: 'warn' }, `The first ${n - left} of ${n} photos were read. All of them are kept.`));
     const by = r && st?.phase !== 'reading' ? readBy(r) : '';
     if (by) readNote.append(h('p', { class: 'quiet', id: 'readby' }, by === 'phone' ? 'Read on this phone' : 'Read by Claude'));
@@ -851,7 +868,7 @@ function formScreen(id: string): HTMLElement {
   box.append(
     title(!before && !photosOf(id).length ? 'Type it in' : !before || !before.checked_at ? (d.read_at ? 'Check it, then save' : 'Fill it in, then save') : stillMissing(before).length ? 'Finish this receipt' : 'Change this receipt'),
     notice, readNote, missed, twice, photoBlock(id, true, !before?.checked_at && !d.read_at),
-    h('div', { class: 'fields' }, f.store.label, f.date.label, f.total.label, useLine, f.extra.label),
+    h('div', { class: 'fields' }, f.store.label, f.date.label, dateNote, f.total.label, useLine, f.extra.label),
     h('h2', { class: 'itemhead' }, 'Items'), off, doubtBox, foldLine, list, addItem, badNote,
     whose.el,
     h('div', { class: 'savebar' }, saveButton),

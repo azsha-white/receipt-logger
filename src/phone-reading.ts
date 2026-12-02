@@ -3,8 +3,9 @@
 // goes through the same cleaning in the script (cleanReading): nothing here is trusted more than Claude is.
 import { DEFAULT_CATEGORIES } from './shared/receipts.js';
 
-/** One printed line as the OCR saw it. conf is 0 to 100. */
-export type OcrLine = { text: string; conf: number };
+/** One printed line as the OCR saw it. conf is 0 to 100; x is where the line starts, as a share of the photo's width
+ *  (left 0, right 1), when the OCR said. */
+export type OcrLine = { text: string; conf: number; x?: number };
 export type RawItem = { description: string; qty: number | null; amount_cents: number; category_guess: string; unsure: boolean };
 /** The shape the script's reader answers with (readerSchema_ in apps-script/Reader.js). */
 export type RawReading = {
@@ -32,8 +33,20 @@ const PRICE_AT_END = new RegExp(
 /** A price in its column (after a wide gap) whose point was read as a colon or a degree sign: "TOTAL      27:31",
  *  "Total   12°96", put right. A time ("10:31") has no such gap. */
 function pointMisread(text: string, style: MoneyStyle): string {
-  const odd = style === 'cents' ? /(\s{2,}-?\d+)[:°](\d{2}\s*(?:[A-Z]{1,2})?\s*)$/.exec(text) : null;
-  return odd ? text.slice(0, odd.index) + odd[1] + '.' + odd[2] : text;
+  if (style !== 'cents') return text;
+  const odd = /(\s{2,}-?\d+)[:°](\d{2}\s*(?:[A-Z]{1,2})?\s*)$/.exec(text);
+  if (odd) return text.slice(0, odd.index) + odd[1] + '.' + odd[2];
+  // "$20, 00" or "67 .89": a space read beside the point.
+  const gap = /(\$\s?\d+|\s\d+)(?:[.,] | [.,])(\d{2}\s*(?:[A-Z]{1,2})?\s*)$/.exec(text);
+  return gap ? text.slice(0, gap.index) + gap[1] + '.' + gap[2] : text;
+}
+
+/** Specks after a price that the OCR read as letters: "91.45     HAAG Sms", "82.95 Ei". The price stays; it is unsure. */
+function specksAfter(text: string): string {
+  const m = /\d[.,]\d{2}(\s+[^\d\s][^\d]{0,11})$/.exec(text);
+  // A unit after the number ("0.99 /lb", "2.50 ea") makes it a unit price, not the price of the line.
+  return m && !/^\s*(?:[A-Z]{1,2}|\*{1,2}|#)\s*$/.test(m[1]!) && !/^\s*(?:\/|per\s+)?\s*(?:lbs?|kg|g|oz|ea|each|pc|pk)\.?\s*$/i.test(m[1]!)
+    ? text.slice(0, text.length - m[1]!.length) : text;
 }
 
 /** The amount printed at the end of a line, if there is one. A put-right point makes it unsure. */
@@ -44,7 +57,13 @@ export function amountAtEnd(text: string, style: MoneyStyle): Amount | null {
     return a && { ...a, sure: false };
   }
   const m = PRICE_AT_END.exec(text);
-  if (!m || !/\d/.test(m[2]!)) return null;
+  if (!m) {
+    const trimmed = specksAfter(text);
+    if (trimmed === text) return null;
+    const a = amountAtEnd(trimmed, style);
+    return a && { ...a, sure: false };
+  }
+  if (!/\d/.test(m[2]!)) return null;
   const raw = m[2]!;
   const fixed = raw.replace(/[OoDQlI|SsBZz]/g, (c) => DIGIT_LOOKALIKES[c] ?? c);
   const sure = fixed === raw;
@@ -94,14 +113,15 @@ const HEADER = /\b(kasir|cashier|table|meja|order|struk|receipt|invoice|trans(?:
 const DISCOUNT = /\b(discount|disc|coupon|promo|diskon|potongan|voucher|markdown|instant savings)\b/;
 const TOTALS: [RegExp, number][] = [
   [/\bgrand ?total\b/, 5],
-  [/\b(total due|amount due|balance due|total amount|total bayar|total belanja|total harga|total sale|sale total|total purchase)\b/, 4],
-  [/\b(total|ttl|tota1|tot al|rot ?al)\b/, 3],
+  [/\b(total due|amount due|amt due|balance due|bal due|amount to pay|total amount|total charges?|total bayar|total belanja|total harga|total sale|sale total|total purchase)\b/, 4],
+  [/\b(total|totl|ttl|tota1|tot al|rot ?al)\b|^tl\b/, 3],
+  [/\bdue\b/, 2],
   [/\b(amount|jumlah)\b/, 1],
 ];
 const NOT_TOTAL = /\b(sub ?-?\s?total|subtotal|total (?:items?|qty|quantity|discount|savings?|tax|disc)|items? total|total item|tax total)\b/;
 
 function totalRank(t: string): number {
-  if (NOT_TOTAL.test(t) || PAYMENT.test(t.replace(/\b(total|amount) due\b/, ''))) return 0;
+  if (NOT_TOTAL.test(t) || /\bsav(?:e|ed|ings?)\b|pre ?-?tax/.test(t) || PAYMENT.test(t.replace(/\b(total|amount|amt|balance|bal) due\b/, ''))) return 0;
   for (const [re, rank] of TOTALS) if (re.test(t)) return rank;
   return 0;
 }
@@ -109,17 +129,24 @@ function totalRank(t: string): number {
 // ---- store and date
 
 const ADDRESS = /\b(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|hwy|highway|suite|ste|jl|jln|jalan|kav|blok|kel|kec|kota|ruko|no\.? ?\d+|[a-z]{2} \d{5}|\d{5}(?:-\d{4})?|p\.?o\.? box)\b/;
-const NOT_STORE = /\b(welcome|thank|receipt|invoice|tax invoice|faktur|npwp|table|meja|order|pesanan|cashier|kasir|server|guest|pax|tel|telp|phone|fax|www|http|\.com|@|date|time|tanggal|jam|copy|reprint|bill|check|chk|trans(?:action)?|reg(?:ister)?|lane|store #|store no|open|closed|hours)\b/;
+const NOT_STORE = /\b(welcome|thank|call again|come again|feedback|survey|expect more|receipt|invoice|tax invoice|faktur|npwp|table|meja|order|pesanan|cashier|kasir|server|guests?|customer|pax|tel|telp|phone|fax|www|http|\.com|@|date|time|tanggal|jam|copy|reprint|bill|check|chk|trans(?:action)?|reg(?:ister)?|lane|store #|store no|open|closed|hours)\b/;
 
-function storeOf(lines: OcrLine[], firstMoneyLine: number): string | null {
-  const top = lines.slice(0, Math.max(1, Math.min(6, firstMoneyLine < 0 ? 6 : firstMoneyLine)));
+const clean = (s: string) => s.replace(/[^\p{L}\p{N}&'.\- ]/gu, ' ').replace(/\s+/g, ' ').trim();
+const lettersIn = (s: string) => (s.match(/\p{L}/gu) ?? []).length;
+const nameLike = (t: string) => lettersIn(t) >= 3 && lettersIn(t) / Math.max(1, t.replace(/ /g, '').length) >= 0.6 && /\p{L}{3}/u.test(t);
+
+/** The store: the first line near the top that looks like a name. Specks the OCR read beside it, after a wide gap,
+ *  are left out ("i iE     Heart of Portugal Restaurant     HERE"). */
+function storeOf(lines: { text: string; conf: number; raw?: string }[], firstMoneyLine: number): string | null {
+  const top = lines.slice(0, Math.max(1, Math.min(8, firstMoneyLine < 0 ? 8 : firstMoneyLine)));
   for (const line of top) {
-    const t = line.text.replace(/[^\p{L}\p{N}&'.\- ]/gu, ' ').replace(/\s+/g, ' ').trim();
-    const letters = (t.match(/\p{L}/gu) ?? []).length;
-    if (letters < 3 || letters / Math.max(1, t.replace(/ /g, '').length) < 0.6) continue;
-    const n = norm(t);
-    if (NOT_STORE.test(n) || ADDRESS.test(n) || dateIn(t, '9999-12-31')) continue;
-    if (line.conf < 50) return null;
+    if (line.conf < 45) continue;
+    const whole = clean((line.raw ?? line.text).replace(/^\W*welcome to\b/i, ''));
+    const n = norm(whole);
+    if (!nameLike(whole) || NOT_STORE.test(n) || ADDRESS.test(n) || dateIn(whole, '9999-12-31')) continue;
+    const parts = (line.raw ?? line.text).replace(/^\W*welcome to\b/i, '').split(/\s{2,}/).map(clean).filter(nameLike);
+    const t = parts.reduce((a, b) => (lettersIn(b) > lettersIn(a) ? b : a), parts[0] ?? '');
+    if (!t) continue;
     const name = t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}.)]+$/gu, '');
     // ALL CAPS on paper reads better as Title Case on screen.
     return name === name.toUpperCase() ? name.toLowerCase().replace(/(^|[\s\-&'.])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase()).replace(/'S\b/g, "'s") : name;
@@ -216,6 +243,14 @@ function nameAndQty(text: string, qty: number | null): { name: string; qty: numb
   return { name, qty: q };
 }
 
+/** Where a line starts, when that can be trusted: not when it starts with a speck the OCR read as a letter or two
+ *  ("i    1 Ton Katsu", "Pl 1 House Recipe"), which moves the start of the line left. */
+function startOf(l: OcrLine): number | undefined {
+  if (typeof l.x !== 'number') return undefined;
+  const t = l.text.trim();
+  return /^[^\p{L}\p{N}$]|^\S{1,2}\s{2,}|^\p{L}{1,2}\s+\d/u.test(t) ? undefined : l.x;
+}
+
 /**
  * From the printed lines (all photos, top to bottom) to a reading. Store, date and total are left empty unless found;
  * an item line is marked unsure when the OCR was unsure of it or its price had to be guessed at.
@@ -225,7 +260,7 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
   const style = moneyStyleOf(input.map((l) => l.text));
   // The wide gaps matter only to put a misread point right; after that one space is enough.
   const lines = input
-    .map((l) => ({ text: pointMisread(l.text, style).replace(/\s+/g, ' ').trim(), conf: l.conf, odd: pointMisread(l.text, style) !== l.text }))
+    .map((l) => ({ text: pointMisread(l.text, style).replace(/\s+/g, ' ').trim(), raw: l.text, conf: l.conf, x: startOf(l), odd: pointMisread(l.text, style) !== l.text }))
     .filter((l) => l.text);
   const latest = new Date(Date.parse(today + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
   const amounts = lines.map((l) => {
@@ -236,18 +271,44 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
 
   // The total: the strongest "total" word that has an amount on its line, or alone on the next line; the last of
   // equals ("FUEL TOTAL" then "TOTAL").
+  // When the subtotal plus tax (and tip) makes one of the totals exactly, that one is it.
   let total: Amount | null = null;
   let totalAt = -1;
   let best = 0;
+  const amountOn = (i: number) => amounts[i] ?? (i + 1 < lines.length && /^[^\p{L}]*$/u.test(lines[i + 1]!.text) ? amounts[i + 1] : null);
+  const subAt = kinds.findIndex((t, i) => SUBTOTAL.test(t) && amountOn(i));
+  let sums: number[] = [];
+  if (subAt >= 0) {
+    let extra = 0;
+    let tipped = 0;
+    for (let i = subAt + 1; i < kinds.length; i++) {
+      const a = amounts[i];
+      if (!a || PAYMENT.test(kinds[i]!) || totalRank(kinds[i]!)) continue;
+      if (TAX.test(kinds[i]!)) extra += a.negative ? -a.cents : a.cents;
+      else if (TIP.test(kinds[i]!)) tipped += a.cents;
+    }
+    const sub = amountOn(subAt)!.cents;
+    sums = extra ? [sub + extra, sub + extra + tipped] : [];
+  }
+  let addsUp = false;
   kinds.forEach((t, i) => {
     const rank = totalRank(t);
-    if (!rank || rank < best) return;
-    const a = amounts[i] ?? (i + 1 < lines.length && /^[^\p{L}]*$/u.test(lines[i + 1]!.text) ? amounts[i + 1] : null);
+    if (!rank) return;
+    const a = amountOn(i);
     if (!a || a.negative) return;
+    const adds = sums.some((n) => Math.abs(n - a.cents) <= 1);
+    if (addsUp && !adds) return;
+    if (!adds && rank < best) return;
+    addsUp ||= adds;
     best = rank;
     total = a;
     totalAt = i;
   });
+  if (!total && sums.length) {
+    // No total word read, but the subtotal plus tax is printed again below (the card or cash line): that is the total.
+    const i = amounts.findIndex((a, n) => n > subAt && a && !a.negative && sums.some((s) => Math.abs(s - a.cents) <= 1));
+    if (i >= 0) { total = { ...amounts[i]!, sure: false }; totalAt = i; }
+  }
   const firstEnd = kinds.findIndex((t, i) => (SUBTOTAL.test(t) || totalRank(t) >= 3 || (TAX.test(t) && amounts[i])) && i > 0);
   const itemsEnd = firstEnd < 0 ? (totalAt < 0 ? lines.length : totalAt) : firstEnd;
 
@@ -261,10 +322,21 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     else if (TIP.test(t)) tip = (tip ?? 0) + a.cents;
   });
 
-  // Items: lines with a price before the subtotal or total.
+  // Where item lines start: the leftmost of the lines the OCR was sure of, so a speck read before one line does not
+  // make the others look indented.
+  const priceLines = lines.slice(0, itemsEnd).filter((l, i) => amounts[i] && typeof l.x === 'number');
+  const sureStarts = priceLines.filter((l) => l.conf >= 80).map((l) => l.x!);
+  const left = sureStarts.length ? Math.min(...sureStarts) : priceLines.length ? Math.min(...priceLines.map((l) => l.x!)) : null;
+  const INDENT = 0.02;
+  const indented = (l: { x?: number }) =>
+    left !== null && typeof l.x === 'number' && typeof last?.x === 'number' && l.x > left + INDENT && l.x > last.x + INDENT;
+
+  // Items: lines with a price before the subtotal or total. A line printed under an item and belonging to it (a
+  // discount, a coupon, savings, an indented add-on or count) is folded into that item: one item, its price after it.
   const items: RawItem[] = [];
   let firstMoney = -1;
   let pending: OcrLine | null = null; // a name whose price is on the next line
+  let last: { item: RawItem; x: number | undefined } | null = null; // the item just above, while nothing else came between
   for (let i = 0; i < itemsEnd; i++) {
     const line = lines[i]!;
     const t = kinds[i]!;
@@ -274,9 +346,19 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
       HEADER.test(t) || !!dateIn(line.text, '9999-12-31');
     if (!a) {
       pending = letters >= 2 && !other && !NOT_STORE.test(t) && !ADDRESS.test(t) ? line : null;
+      // A note under an item ("No Cheese", "2 @ 1.99") keeps the item above open for a discount below it.
+      if (!pending || !indented(line)) last = null;
       continue;
     }
-    if (other) { pending = null; continue; }
+    // "2% MILK" is an item: a percent only counts with "off" ("50% OFF") or a minus.
+    const minus = a.negative || DISCOUNT.test(t) || /\b(sav(?:e|ed|ing|ings)|off)\b|\d\s?%\s?off\b/.test(t);
+    if (last && !pending && (minus && (!other || /\bsav/.test(t)) || (!other && indented(line)))) {
+      // "BBQ chips 6.00" then "  Discount: BBQ chips -6.00", or "Tonkotsu 9.50" then "   Egg 1.30".
+      last.item.amount_cents += minus ? -a.cents : a.cents;
+      last.item.unsure ||= !a.sure || line.conf < SURE_LINE;
+      continue;
+    }
+    if (other) { pending = null; last = null; continue; }
     const start = splitQty(line.text.slice(0, a.at).replace(/(?:[Rr][Pp]\.?|IDR|\$)\s*$/, ''));
     let { name, qty } = nameAndQty(start.name, start.qty);
     let conf = line.conf;
@@ -291,20 +373,20 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
       if (q) qty = Number(q[1]!.replace(',', '.'));
     }
     pending = null;
-    if ((name.match(/\p{L}/gu) ?? []).length < 2) continue;
+    if ((name.match(/\p{L}/gu) ?? []).length < 2) { last = null; continue; }
     if (firstMoney < 0) firstMoney = i;
+    // A discount with no item above it (the first line) stays a line of its own, with a minus.
     const negative = a.negative || DISCOUNT.test(t);
-    items.push({
+    const item: RawItem = {
       description: name,
       qty: qty !== null && qty > 0 ? qty : null,
       amount_cents: negative ? -a.cents : a.cents,
       category_guess: negative ? 'Other' : categoryFor(name, categories),
       unsure: !a.sure || conf < SURE_LINE,
-    });
+    };
+    items.push(item);
+    last = { item, x: line.x };
   }
-
-  // A discount has the category of the line above it.
-  items.forEach((it, n) => { if (it.amount_cents < 0 && n > 0) it.category_guess = items[n - 1]!.category_guess; });
 
   const firstPrice = amounts.findIndex(Boolean);
   let date: string | null = null;

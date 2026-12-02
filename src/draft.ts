@@ -44,9 +44,21 @@ export const readBy = (r: Receipt): 'phone' | 'claude' | '' =>
 /** Which reading filled this receipt in: '' while there is none. */
 export const readingOf = (r: Receipt) => (readBy(r) ? r.updated_at : '');
 
+/** The day a receipt was added, on this device's calendar. '' when that is not known. */
+export function dayAdded(r: Receipt): string {
+  const t = new Date(r.added_at);
+  if (Number.isNaN(t.getTime())) return '';
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+/**
+ * Read, not saved yet, and the reader found no date (some receipts print none). The form then starts from the day it
+ * was added (receipts are logged quickly) and marks it to be checked. Never a date guessed from other numbers.
+ */
+export const noDateRead = (r: Receipt) => !r.checked_at && !!readBy(r) && !r.date && !!dayAdded(r);
+
 export function draftOf(r: Receipt, items: SavedItem[]): Draft {
   return {
-    receipt_id: r.receipt_id, store: r.store, date: r.date, total: plainMoney(r.total_cents), extra: plainMoney(r.extra_cents),
+    receipt_id: r.receipt_id, store: r.store, date: r.date || (noDateRead(r) ? dayAdded(r) : ''), total: plainMoney(r.total_cents), extra: plainMoney(r.extra_cents),
     items: items.length
       ? items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, amount: plainMoney(i.amount_cents), category: i.category || FIRST_CATEGORY, for: i.for, unsure: i.unsure, gone: false }))
       : [blankItem([])],

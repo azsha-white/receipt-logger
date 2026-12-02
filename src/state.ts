@@ -197,8 +197,9 @@ export function dropDraft(id: string) {
 
 // ---- reading a photo
 
-/** How a reading is going on this device. 'failed' carries words for the person. */
-export type ReadState = { phase: 'reading' | 'done' | 'failed'; text: string; left: number };
+/** How a reading is going on this device. 'failed' carries words for the person; 'unclear': the phone could not read
+ *  this photo clearly enough (no total, or an unsure one), so the page asks for another photo. */
+export type ReadState = { phase: 'reading' | 'done' | 'failed' | 'unclear'; text: string; left: number };
 const readings = new Map<string, ReadState>();
 /** Claude said no key or a refused key on this device: until the page is opened again, the phone reads. */
 let claudeRefused = false;
@@ -233,7 +234,7 @@ export async function readReceipt(id: string): Promise<void> {
   const revision = receiptOf(id)?.revision;
   const tooLong = (ms: number) => pause(ms).then((): never => { throw new Error('Reading is taking too long. Type it in, or try again.'); });
   try {
-    let reply: Awaited<ReturnType<typeof readOnPhone>> | undefined;
+    let reply: NonNullable<Awaited<ReturnType<typeof readOnPhone>>> | undefined;
     if (firstReader(S.reader, claudeRefused) === 'claude') {
       // Claude, in the script. When it cannot read this one (no key, key refused, limit reached, down, too slow),
       // this phone reads it instead; with no key or a refused key, the phone reads every photo after it too.
@@ -244,7 +245,12 @@ export async function readReceipt(id: string): Promise<void> {
         return undefined;
       });
     }
-    reply ??= await Promise.race([readOnPhone(id, revision ?? ''), tooLong(PHONE_WAIT_MS)]);
+    if (!reply) {
+      const mine = await Promise.race([readOnPhone(id, revision ?? ''), tooLong(PHONE_WAIT_MS)]);
+      // Too unsure to fill anything in: nothing is written, and the page asks for another photo.
+      if (!mine) return set(receiptOf(id)?.checked_at ? 'done' : 'unclear');
+      reply = mine;
+    }
     const now = receiptOf(id);
     // Saved or deleted here while it was being read: what is here is newer than this answer.
     if (!now || now.revision !== revision || now.checked_at) return set('done');
@@ -288,17 +294,77 @@ async function photoBytes(photoId: string): Promise<Blob> {
   return fromBase64(p.base64, p.mime);
 }
 
-/** Read the kept photos here, with no key and nothing sent anywhere else; the script writes what was found as it does Claude's. */
+/**
+ * Read the kept photos here, with no key and nothing sent anywhere else; the script writes what was found as it does
+ * Claude's. Null when the reading is too unsure to keep (see UNCLEAR_BELOW): nothing is written then.
+ */
 async function readOnPhone(id: string, revision: string) {
   const kept = photosOf(id).filter((p) => p.state !== 'elsewhere').slice(0, MAX_READ_PHOTOS);
-  const [{ readPhotos }, { readLines }] = await Promise.all([import('./phone-reader.ts'), import('./phone-reading.ts')]);
+  const [{ readPhotos }, { judged }] = await Promise.all([import('./phone-reader.ts'), import('./confidence.ts')]);
   const photos = await Promise.all(kept.map((p) => photoBytes(p.photo_id)));
-  const { lines, read } = await readPhotos(photos).catch((err: unknown) => {
+  const names = categories();
+  const day = today();
+  const { lines, read } = await readPhotos(photos, (l) => judged(l, names, day)).catch((err: unknown) => {
     console.error('Reading on the phone failed', err);
     return { lines: [], read: 0 };
   });
-  const reading = read && lines.length ? readLines(lines, categories(), today()) : null;
-  return call('reading.put', { receipt_id: id, revision, reading, photos_read: read });
+  const found = read && lines.length ? judged(lines, names, day) : null;
+  // Read, but no total or an unsure one (or no words at all): ask for another photo rather than fill in a guess.
+  if (read && (!found || found.unclear)) return null;
+  return call('reading.put', { receipt_id: id, revision, reading: found?.reading ?? null, photos_read: read });
+}
+
+/** Photos taken out by "Take another photo", kept on this device until the page is closed so Undo can put them back. */
+const replaced = new Map<string, { bytes: ArrayBuffer; type: string }[]>();
+export const hasReplaced = (id: string) => replaced.has(id);
+
+/**
+ * Another photo for a receipt that could not be read clearly. The new photo is kept at once, as always; once it is in
+ * Drive, the unclear photos are taken out (Undo puts them back) and the new one is read.
+ */
+export async function retake(id: string, files: File[]): Promise<void> {
+  const old = photosOf(id).filter((p) => p.state !== 'elsewhere');
+  const bytes = await Promise.all(old.map((p) => photoBytes(p.photo_id).then(async (b) => ({ bytes: await b.arrayBuffer(), type: b.type }), () => null)));
+  if (!(await addPhotos(id, files))) return;
+  readings.delete(id);
+  replaced.delete(id);
+  announce();
+  // The old photo goes only after the new one has arrived: a receipt whose last photo goes is deleted with it.
+  if (await photosArrived(id)) {
+    const out: { bytes: ArrayBuffer; type: string }[] = [];
+    for (const [i, p] of old.entries()) {
+      const b = bytes[i];
+      if (!b) continue; // its bytes could not be fetched: it stays, so nothing is lost
+      try {
+        await deletePhoto(p);
+        out.push(b);
+      } catch (err) {
+        console.error('The unclear photo could not be taken out', err);
+      }
+    }
+    if (out.length) replaced.set(id, out);
+    announce();
+  }
+  await readReceipt(id);
+}
+
+/** Undo "Take another photo": the unclear photos come back to the receipt. The new photo stays. */
+export async function undoRetake(id: string): Promise<void> {
+  const back = replaced.get(id);
+  if (!back) return;
+  replaced.delete(id);
+  for (const b of back) {
+    const order = photosOf(id).reduce((n, p) => Math.max(n, p.order), 0) + 1;
+    await queue.add({ photo_id: newId(), receipt_id: id, order, type: b.type, bytes: b.bytes, tries: 0 });
+  }
+  announce();
+}
+
+/** "Type it in" after an unclear reading: the question goes away. */
+export function typeInstead(id: string) {
+  if (readings.get(id)?.phase !== 'unclear') return;
+  readings.set(id, { phase: 'done', text: '', left: 0 });
+  announce();
 }
 
 /** Put a new reading into typing that is under way on this device. */

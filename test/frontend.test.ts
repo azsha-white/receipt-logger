@@ -5,7 +5,7 @@ import { fitInside, fromBase64, LONGEST_SIDE, sniffImageFormat } from '../src/fi
 import { APPS_SCRIPT_URL } from '../src/config.ts';
 import {
   backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, isBlank, moneyOf, needsPayer, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
-  readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
+  dayAdded, noDateRead, readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
 } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
 import { afterClaude, firstReader } from '../src/reader-pick.ts';
@@ -135,6 +135,31 @@ const readItem = (n: number, amount_cents: number | null, unsure = false) =>
   ({ receipt_id: ID, item_id: 'i' + n, line: n, description: 'Item ' + n, qty: null, amount_cents, category: 'Groceries', for: 'Both' as const, unsure });
 const readDraft = (...items: ReturnType<typeof readItem>[]): Draft => draftOf(READ, items);
 const withTotal = (total: string): Draft => ({ ...newDraft(ID, 'typed', '2026-12-01'), total });
+
+test('no date printed: the form starts from the day the photo was added, marked; Claude and the phone alike', () => {
+  const at = new Date(2026, 10, 30, 21, 15).toISOString(); // Nov 30 on this computer's calendar
+  const r: Receipt = { ...READ, date: '', added_at: at };
+  assert.equal(dayAdded(r), '2026-11-30');
+  assert.equal(noDateRead(r), true);
+  assert.equal(draftOf(r, []).date, '2026-11-30');
+  assert.equal(draftOf({ ...r, reading: 'phone-partly' }, []).date, '2026-11-30');
+  // A date that was read, a saved receipt, a failed or no reading: nothing is filled in.
+  assert.equal(noDateRead({ ...r, date: '2026-11-19' }), false);
+  assert.equal(draftOf({ ...r, date: '2026-11-19' }, []).date, '2026-11-19');
+  assert.equal(draftOf({ ...r, checked_at: '2026-12-01T10:00:00Z' }, []).date, '');
+  assert.equal(draftOf({ ...r, reading: 'phone-failed' }, []).date, '');
+  assert.equal(draftOf({ ...r, reading: '' }, []).date, '');
+  assert.equal(dayAdded({ ...r, added_at: 'not a time' }), '');
+  // Into a form: an empty date box takes it; a date someone typed stays.
+  const old = newDraft(ID, 'photo', '');
+  const d = structuredClone(old);
+  fillFromReading(d, old, draftOf(r, [readItem(1, 100)]));
+  assert.equal(d.date, '2026-11-30');
+  const typed = structuredClone(old);
+  typed.date = '2026-11-28';
+  fillFromReading(typed, old, draftOf(r, [readItem(1, 100)]));
+  assert.equal(typed.date, '2026-11-28');
+});
 
 test('2.4 and 2.6 a reading fills in only what nobody typed', () => {
   const old = newDraft(ID, 'photo', '');

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { amountAtEnd, moneyStyleOf, readLines, SURE_LINE, type OcrLine } from '../src/phone-reading.ts';
+import { judged, UNCLEAR_BELOW } from '../src/confidence.ts';
 import { cleanReading, readingAddsUp } from '../src/shared/receipts.js';
 
 const CATS = ['Groceries', 'Dining', 'Household', 'Health', 'Transport', 'Entertainment', 'Clothing', 'Kids', 'Pets', 'Gifts', 'Utilities', 'Other'];
@@ -36,8 +37,7 @@ test('a US receipt: store, date, items with prices, tax and the printed total', 
     ['BANANAS', 136, 'Groceries', false],
     ['WHOLE MILK 1GAL', 349, 'Groceries', false],
     ['EGGS LARGE', 398, 'Groceries', false],
-    ['PAPER TOWELS', 699, 'Household', false],
-    ['COUPON', -100, 'Household', false],
+    ['PAPER TOWELS', 599, 'Household', false], // the coupon under it is folded in (owner rule 2, 2026-12-02)
   ]);
   // Through the script's own cleaning, as reading.put does: it adds up, and no card number is anywhere.
   const clean = cleanReading(r, CATS, TODAY)!;
@@ -111,4 +111,52 @@ test('recorded OCR: a point read as a colon or a degree sign, the last of two to
   assert.equal(readLines(RECORDED['cord-02']!, CATS, TODAY).total_cents, 9100000); // roT AL 91000
   assert.equal(amountAtEnd('11/19/2026 10:31', 'cents'), null); // a time is not a price
   assert.equal(amountAtEnd('TOTAL                  27:31', 'cents')?.sure, false);
+});
+
+// ---- owner rules, 2026-12-02 (tuned on batch 1 of the web photos, reader-test/lab)
+const X = (text: string, x: number, conf = 92): OcrLine => ({ text, conf, x });
+
+test('rule 2: discount, savings and weight lines indented under an item belong to it', () => {
+  const r = readLines([
+    X('FRESH MART', 0.3), X('05/14/2026 10:02', 0.3),
+    X('FF ANIMAL 3.50', 0.05),
+    X('BANANAS 2.00', 0.05), X('50% OFF -1.00', 0.15),
+    X('YOGURT 2.50', 0.05), X('2 FOR 2 SAVINGS -0.50', 0.15), X('1 @ 0.99 /lb', 0.15),
+    X('SUBTOTAL 6.00', 0.05), X('TAX 0.50', 0.05), X('BALANCE DUE 6.50', 0.05), X('VISA 6.50', 0.05),
+  ], CATS, TODAY);
+  assert.deepEqual(r.items.map((i) => [i.description, i.amount_cents]), [['FF ANIMAL', 350], ['BANANAS', 100], ['YOGURT', 200]]);
+  assert.equal(r.total_cents, 650); // BALANCE DUE is the total, not a payment line
+});
+
+test('rule 3: item names exactly as printed, only the price taken off', () => {
+  const r = readLines(L('KWIK STOP\nFF ANIMAL 3.50\nGV 2% MLK GAL 2.98\nTOTAL 6.48'), CATS, TODAY);
+  assert.deepEqual(r.items.map((i) => i.description), ['FF ANIMAL', 'GV 2% MLK GAL']);
+});
+
+test('the total: AMT DUE, and the one that is the subtotal plus tax', () => {
+  const due = readLines([X('CORNER CAFE', 0.3), X('LATTE 4.50', 0.05), X('MUFFIN 3.00', 0.05), X('Subtotal 7.50', 0.05), X('Tax 0.60', 0.05), X('AMT DUE 8.10', 0.05), X('Cash 10.00', 0.05), X('Change 1.90', 0.05)], CATS, TODAY);
+  assert.equal(due.total_cents, 810);
+  const two = readLines([X('CORNER CAFE', 0.3), X('LATTE 4.50', 0.05), X('Subtotal 4.50', 0.05), X('Tax 0.36', 0.05), X('Total 4.50', 0.05), X('Total 4.86', 0.05)], CATS, TODAY);
+  assert.equal(two.total_cents, 486);
+});
+
+test('specks after a price leave the price, marked unsure; a unit price is not a price', () => {
+  assert.deepEqual(amountAtEnd('91.45     HAAG Sms', 'cents'), { ...amountAtEnd('91.45', 'cents')!, sure: false });
+  assert.equal(amountAtEnd('1 @ 0.99 /lb', 'cents'), null);
+});
+
+test('no date printed: no date, never one made from other numbers', () => {
+  const r = readLines(L('KWIK STOP\nReg 12 05 18 Trans 4471\nCOFFEE 1.99\nTotal 1.99'), CATS, TODAY);
+  assert.equal(r.date, null);
+  assert.equal(r.total_cents, 199);
+});
+
+test('rule 1: no total, or an unsure one, is too unclear to keep; a clear receipt is kept', () => {
+  assert.equal(UNCLEAR_BELOW, 50);
+  assert.equal(judged(US, CATS, TODAY).unclear, false);
+  const smudge = judged([X('~~ ::', 0.3, 30), X('l1 .. ~', 0.1, 30)], CATS, TODAY);
+  assert.equal(smudge.unclear, true);
+  assert.equal(smudge.reading.total_cents, null);
+  const faint = judged(L('CORNER MARKET\nEGGS 3.98\nT0TAL 3.98', 35), CATS, TODAY);
+  assert.equal(faint.unclear, faint.reading.total_cents === null || faint.c.total < 50);
 });
