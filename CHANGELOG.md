@@ -23,6 +23,9 @@ need the owner to redo setup.
   tip and the items, guessing categories from a small word list. What it is unsure of is marked, as with Claude.
   With a key, Claude reads them instead; removing the key goes straight back to the phone. The form says which, in a
   small line: Read on this phone or Read by Claude.
+- Tibia, the household dog, in paper cut: at the top of the page, peeking over the passcode box, sniffing while a
+  photo is read, jumping when a receipt is saved, waiting by an empty list, and pleased when you are even. Small on
+  phones (about 120 KB of pictures in all), and still when the phone asks for less motion.
 - Save needs Who paid. A Sarah or Michael receipt has it filled in already; a split starts empty, and Save without
   it keeps the form open and says Choose who paid to save. Finish later still keeps the receipt as Not finished yet.
 - Parts the reader was unsure of are marked. When one line explains why the items do not add up to the total, the

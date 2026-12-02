@@ -4,6 +4,27 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-01 — One-page app: Tibia on the page (branch `one-page`, not released)
+
+Owner approved the Tibia paper-cut drawings for the public page. Web copies come only from `.forge/graphics-designer/tibia/s3-paper` (never refs or tries, which hold private photos and drafts).
+
+**State now**
+- Observed: nine WebP copies in `src/assets/tibia/`, 120,290 bytes in all (largest 22.7 KB), each about twice its display size; Vite hashes them into `assets/`, so the CSP needs nothing new (`img-src 'self'`).
+- Observed (headless Chromium, fake backend, `.forge/builder/one-page-reader2/art-drive.mjs`): 41 of 41 at 390 and 1280. Every drawing loads, covers no words, and keeps Come in, Stop and Done in sight on a 390 x 844 phone; with reduced motion nothing fades. `built.mjs` on dist: 13 of 13, including Tibia from this site on the passcode box.
+- Only real phones can show how the drawings look on their screens.
+
+**Shape**
+- `src/art.ts`: `tibia(pose)` (alt="" and aria-hidden, as the words beside it say it all), `pose()` to swap one in place, `topBanner()` (a picture: the wide drawing from 900 px, the phone one below; alt "Tibia, running with a receipt").
+- Places: banner in the home header beside the total; peek over the passcode box, tilt there after a wrong passcode; waiting under an empty list (and the phone's empty Categories); sit beside an empty Who owes, even beside You are even once something was paid back; sniff on Reading your receipt; saved in place of the old tick; tilt beside the error box on the form and the list's no-connection message.
+- `art.mjs` remakes the copies: trims to the drawing, and turns the banners' flat page-blue into see-through so no box shows.
+
+**Gotchas**
+- A fresh `img` has an empty `currentSrc` until it loads; checks read `src` too.
+- The fade is only on saved, sniff and even; the home page redraws often and a fading banner would flicker.
+
+
+---
+
 # 2026-12-01 — One-page app: both readers, and Save needs Who paid (branch `one-page`, not released)
 
 Owner decisions the same day: build both readers (free on the phone without a key, Claude with one); Save needs Who paid (replaces "a split saves with Who paid empty").

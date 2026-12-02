@@ -14,6 +14,7 @@ import {
   stillMissing, type Draft, type DraftItem,
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
+import { pose, tibia, topBanner } from './art.ts';
 import { categoryTotals, findDuplicate, formatMoney, isDay, MAX_READ_PHOTOS, NOT_MATCHED, owedOf, settle, statusOf, type Receipt } from './shared/receipts.js';
 
 const app = document.getElementById('app')!;
@@ -115,11 +116,12 @@ const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`
 
 function lockScreen(): HTMLElement {
   if (!isSetUp) {
-    return h('main', { class: 'lockpage' }, title('Our receipts'), h('p', {}, 'This page is not connected to your Google Sheet yet. The owner of the Sheet still has to finish the setup guide.'));
+    return h('main', { class: 'lockpage' }, tibia('peek', 'peek'), title('Our receipts'), h('p', {}, 'This page is not connected to your Google Sheet yet. The owner of the Sheet still has to finish the setup guide.'));
   }
   const problem = h('p', { class: 'err', id: 'codeerr', role: 'alert' }, asked ? 'Please put in the household passcode again.' : '');
   const code = h('input', { id: 'code', type: 'password', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
   const enter = h('button', { class: 'main', type: 'submit' }, 'Come in');
+  const dog = tibia('peek', 'peek');
   const form = h('form', { class: 'lock' },
     title('Our receipts'), h('label', { for: 'code' }, 'Household passcode'), code, problem, enter,
     h('p', { class: 'quiet' }, 'You only do this once on each phone or computer.'));
@@ -129,6 +131,7 @@ function lockScreen(): HTMLElement {
     enter.disabled = true;
     enter.textContent = 'One moment…';
     problem.textContent = '';
+    pose(dog, 'peek');
     code.removeAttribute('aria-invalid');
     try {
       await signIn(code.value);
@@ -143,6 +146,7 @@ function lockScreen(): HTMLElement {
         words(err);
       enter.disabled = false;
       enter.textContent = 'Come in';
+      pose(dog, 'tilt');
       if (c === 'WRONG_PASSCODE') {
         code.setAttribute('aria-invalid', 'true');
         code.setAttribute('aria-describedby', 'codeerr');
@@ -150,7 +154,7 @@ function lockScreen(): HTMLElement {
       code.focus();
     }
   });
-  return h('main', { class: 'lockpage' }, form);
+  return h('main', { class: 'lockpage' }, dog, form);
 }
 
 // ---- the list
@@ -228,6 +232,7 @@ function drawHome() {
     h('div', { class: 'sumline' },
       h('div', {}, title(owes ? 'Who owes' : formatMoney(R.total)),
         owes ? null : h('p', { class: 'quiet' }, view.show === 'Both' ? 'Both of you together' : view.show + '’s part')),
+      topBanner(),
       button('Add a receipt', 'main addbtn', () => go('add'))),
     view.show === 'Both' && R.total ? h('div', { class: 'meter', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(0, Math.min(100, Math.round((michael * 100) / R.total)))}%` })) : null,
     view.show === 'Both' && R.total ? h('p', { class: 'ends' }, h('span', {}, 'Michael ', h('b', {}, formatMoney(michael))), h('span', {}, 'Sarah ', h('b', {}, formatMoney(R.total - michael)))) : null);
@@ -261,7 +266,7 @@ function drawHome() {
       ...([['r', 'Receipts'], ['c', 'Categories']] as const).map(([v, t]) => button(t, '', () => setView({ pane: v }), { 'aria-pressed': String(view.pane === v) }))));
     body = h('div', {}, panes, h('div', { class: 'cols v' + view.pane },
       h('section', { class: 'rec' }, h('h2', { class: 'sr' }, 'Receipts'), finder, gridBox, nothing ? h('p', { class: 'quiet' }, nothing) : null),
-      h('aside', {}, h('h2', {}, 'Categories'), R.categories.length ? h('p', { class: 'quiet' }, 'Tap one to see what was in it. Tax and tip are included.') : h('p', { class: 'quiet' }, 'Nothing in these dates.'),
+      h('aside', {}, h('h2', {}, 'Categories'), R.categories.length ? h('p', { class: 'quiet' }, 'Tap one to see what was in it. Tax and tip are included.') : h('div', { class: 'empty' }, tibia('waiting', 'lie narrowonly'), h('p', { class: 'quiet' }, 'Nothing in these dates.')),
         catList(R))));
   }
 
@@ -271,7 +276,7 @@ function drawHome() {
     top,
     h('div', { role: 'status' },
       unsaved ? h('p', { class: 'warn' }, unsaved + '. Keep this page open until it is done.') : null,
-      S.problem ? h('p', { class: 'warn' }, S.problem + ' ', button('Try again', 'link', () => { queue.kick(); void refresh(); })) : null),
+      S.problem ? h('div', { class: 'warn withdog' }, tibia('tilt', 'mini'), h('p', {}, S.problem + ' ', button('Try again', 'link', () => { queue.kick(); void refresh(); }))) : null),
     notDone, body,
     h('div', { class: 'bar' }, button('Add a receipt', 'main', () => go('add')))));
   if (typing !== null) {
@@ -311,7 +316,8 @@ function gridOf(list: Counted[], [a, b]: [string, string], byId: Map<string, Row
   return [
     ...(searching ? [h('p', { class: 'quiet', role: 'status' }, 'Looking through every receipt, not just these dates.')] : []),
     ...(shown.length || S.loaded ? [table] : []),
-    ...(!shown.length && S.loaded ? [h('p', { class: 'quiet' }, searching ? 'No receipt has that place or date.' : 'No receipts in these dates.')] : []),
+    ...(!shown.length && S.loaded ? [searching ? h('p', { class: 'quiet' }, 'No receipt has that place or date.')
+      : h('div', { class: 'empty' }, tibia('waiting', 'lie'), h('p', { class: 'quiet' }, 'No receipts in these dates.'))] : []),
   ];
 }
 
@@ -371,11 +377,13 @@ function owePanel(): HTMLElement {
       setView({ busy: false, problem: words(err) });
     }
   };
+  // Nothing in Who owes at all: Tibia sits and waits. Even (after Paid back, say): Tibia is pleased.
+  const dog = !O.open.length && !done.length ? tibia('sit') : net === 0 ? tibia('even', 'fade') : null;
   const panel = h('div', { class: 'owepanel' },
-    h('h2', { class: 'owhead' }, netText(net)),
-    net ? h('p', { class: 'big' }, formatMoney(Math.abs(net))) : null,
+    h('div', { class: 'owtop' }, dog, h('div', {}, h('h2', { class: 'owhead' }, netText(net)),
+      net ? h('p', { class: 'big' }, formatMoney(Math.abs(net))) : null)),
     h('p', { class: 'quiet' }, 'This counts every receipt not paid back yet, whatever the dates above.'),
-    view.problem ? h('p', { class: 'warn', role: 'alert' }, view.problem) : null,
+    view.problem ? h('div', { class: 'warn withdog', role: 'alert' }, tibia('tilt', 'mini'), h('p', {}, view.problem)) : null,
     O.open.length ? (view.ask
       ? h('div', { class: 'confirm', role: 'alert' },
         h('p', {}, net ? `Has ${net > 0 ? 'Michael' : 'Sarah'} paid back ${formatMoney(Math.abs(net))}?` : 'Clear these receipts?'),
@@ -509,7 +517,7 @@ function readingScreen(id: string): HTMLElement {
   live(done);
   queueMicrotask(done); // not being read (after a reload, say): straight to the form
   const n = photosOf(id).length;
-  return h('div', { class: 'add' }, title('Reading your receipt'),
+  return h('div', { class: 'add' }, title('Reading your receipt'), tibia('sniff', 'sniff fade'),
     h('p', { role: 'status' }, n === 1 ? 'Your photo is already kept.' : `Your ${n} photos are already kept.`),
     h('p', { class: 'quiet' }, 'This takes a few seconds, longer for a long receipt.'),
     button('Stop', 'second', () => go('form', id, true)));
@@ -828,7 +836,7 @@ function formScreen(id: string): HTMLElement {
     arrived();
     notice.scrollIntoView({ block: 'center' });
   });
-  const problem = (text: string, ...more: Node[]) => notice.replaceChildren(h('div', { class: 'errs' }, h('p', {}, text), ...more));
+  const problem = (text: string, ...more: Node[]) => notice.replaceChildren(h('div', { class: 'errs withdog' }, tibia('tilt', 'mini'), h('div', {}, h('p', {}, text), ...more)));
   function changedElsewhere() {
     rebase(d);
     keepDraft(d);
@@ -942,17 +950,6 @@ function savedScreen(r: Receipt, unread: number): HTMLElement {
   const missing = stillMissing(r);
   const s = settle(r, itemsOf(r.receipt_id));
   const photos = photosOf(r.receipt_id);
-  const svg = 'http://www.w3.org/2000/svg';
-  const tick = document.createElementNS(svg, 'svg');
-  tick.setAttribute('class', 'tick');
-  tick.setAttribute('viewBox', '0 0 64 64');
-  tick.setAttribute('aria-hidden', 'true');
-  const circle = document.createElementNS(svg, 'circle');
-  for (const [k, v] of [['cx', '32'], ['cy', '32'], ['r', '30']]) circle.setAttribute(k, v);
-  const path = document.createElementNS(svg, 'path');
-  path.setAttribute('d', 'M19 33l9 9 18-20');
-  tick.append(circle, path);
-
   const where = h('p', { class: 'quiet', role: 'status' });
   const say = () => {
     const unsaved = notSaved(photosOf(r.receipt_id));
@@ -960,7 +957,7 @@ function savedScreen(r: Receipt, unread: number): HTMLElement {
   };
   say();
   live(say);
-  return h('div', { class: 'saved' }, tick, title('Saved'),
+  return h('div', { class: 'saved' }, tibia('saved', 'hop fade'), title('Saved'),
     h('p', { class: 'big2' }, [r.store || 'No store name', r.total_cents === null ? '' : formatMoney(r.total_cents)].filter(Boolean).join(', ')),
     r.total_cents !== null && r.for ? h('p', {}, whoseLine(r)) : null,
     r.total_cents !== null && r.for && r.paid_by ? h('p', {}, `${r.paid_by} paid. ${owesLine(r.for, r.paid_by, s.owed)}`) : null,

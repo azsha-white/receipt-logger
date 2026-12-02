@@ -31,9 +31,6 @@ label input,label select{margin-top:4px;font-weight:500}
 .saved{text-align:center;justify-items:center}
 .saved .main,.saved .second{max-width:420px}
 .big2{font-size:21px;font-weight:700}
-.tick{width:84px}
-.tick circle{fill:var(--ok)}
-.tick path{fill:none;stroke:#fff;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
 .big{font-size:42px;font-weight:800;line-height:1.15;letter-spacing:-.02em}
 .ditems{margin-top:14px}
 .ditems li{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
@@ -195,3 +192,21 @@ aside{background:#fff;border-radius:16px;padding:12px}
 @media(min-width:760px){.desk{display:block}}
 @media(min-width:900px){.wide{display:table-cell}.cols{grid-template-columns:minmax(0,1fr) 330px;align-items:start}aside{padding:20px}.pickview{display:none}.vr aside,.vc .rec{display:block}.ctl{grid-template-columns:minmax(0,520px) minmax(0,300px);gap:20px;align-items:start}.seg.four{margin:0}}
 @media(min-width:900px){.page{padding-bottom:40px}.bar{display:none}.addbtn{display:block;width:auto;padding-inline:34px}section{padding:20px}.top h1{font-size:60px}#sheet{width:600px;margin:auto;border-radius:22px;padding:0 30px}.dtop{margin:0 -30px;padding:4px 30px}}
+/* Tibia (src/art.ts): small, beside the words, never over them. A gentle fade only; the reduced-motion rule above stops it. */
+.tibia{display:block;width:auto;max-width:100%;flex:none}
+.fade{animation:tfade .5s ease-out both}
+@keyframes tfade{from{opacity:0}to{opacity:1}}
+.banner{display:block;flex:0 1 172px;margin-left:auto}
+.banner img{display:block;width:100%;height:auto}
+.sumline>div:first-child{flex:none}
+.lockpage{position:relative;margin-top:124px}
+.lockpage>.peek{position:absolute;left:50%;bottom:calc(100% - 22px);height:112px;transform:translateX(-50%)}
+.withdog{display:flex;gap:12px;align-items:center}
+.withdog .mini{height:64px}
+.empty{display:grid;justify-items:center;gap:6px;padding:16px 0;text-align:center}
+.lie{height:96px}
+.owtop{display:flex;align-items:center;gap:16px}
+.owtop .tibia{height:104px}
+.sniff{height:100px;margin:4px auto 0}
+.hop{height:120px}
+@media(min-width:900px){.banner{flex-basis:276px}.lie{height:110px}.sniff{height:120px}.hop{height:130px}.owtop .tibia{height:120px}.narrowonly{display:none}}
