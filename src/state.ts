@@ -2,7 +2,7 @@
 import { call, CallError, type ListData, type SavedItem } from './client.ts';
 import { browserStore, createQueue, type Waiting } from './queue.ts';
 import { fromBase64, readyToSend, toBase64 } from './files.ts';
-import { fillFromReading, isBlank, newDraft, readBy, readDraft, readingOf, sameTyping, storeChanged, toSave, type Draft } from './draft.ts';
+import { fillFromReading, isBlank, newDraft, readBy, readDraft, readingOf, sameTyping, storeChanged, toSave, withMendedDate, type Draft, type MendedDate } from './draft.ts';
 import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
@@ -178,7 +178,21 @@ function writeDrafts() {
 export const draftFor = (id: string): Draft | undefined => (Object.hasOwn(drafts, id) ? drafts[id] : undefined);
 
 /** A receipt as its form opens, with what earlier fixes at this store fill in while it is an unsaved reading. */
-export const readingDraft = (r: Receipt): Draft => readDraft(r, itemsOf(r.receipt_id), S.learned ?? [], categories());
+export const readingDraft = (r: Receipt): Draft => withMendedDate(readDraft(r, itemsOf(r.receipt_id), S.learned ?? [], categories()), r, mendedDates[r.receipt_id]);
+
+/** Dates this device put right from a faint print (see withMendedDate), kept until the receipt is saved. */
+const MENDED_KEY = 'receipt-logger.mended-dates';
+let mendedDates: Record<string, MendedDate> = {};
+try { mendedDates = JSON.parse(localStorage.getItem(MENDED_KEY) ?? '{}') as Record<string, MendedDate>; } catch { /* none, or storage is blocked */ }
+function keepMended(id: string, m: MendedDate | null) {
+  if (m) mendedDates[id] = m;
+  else delete mendedDates[id];
+  for (const k of Object.keys(mendedDates)) {
+    const x = receiptOf(k);
+    if (k !== id && (!x || x.checked_at)) delete mendedDates[k];
+  }
+  try { localStorage.setItem(MENDED_KEY, JSON.stringify(mendedDates)); } catch { /* this visit only */ }
+}
 /** The store box changed: item fills of another store go, this store's come (only while it is an unsaved reading). */
 export function storeRefill(d: Draft): boolean {
   const r = receiptOf(d.receipt_id);
@@ -319,7 +333,13 @@ async function readOnPhone(id: string, revision: string) {
   const found = read && lines.length ? judged(lines, names, day) : null;
   // Read, but no total or an unsure one (or no words at all): ask for another photo rather than fill in a guess.
   if (read && (!found || found.unclear)) return null;
-  return call('reading.put', { receipt_id: id, revision, reading: found?.reading ?? null, photos_read: read });
+  // A date put right from 0s read as 8 or 9 is not sent: the Sheet gets no date (the day added, marked, everywhere),
+  // and this device keeps the date it put right to show marked "check the date".
+  const mended = found?.reading.date_mended ? found.reading.date : null;
+  const sent = found ? { ...found.reading, date: mended ? null : found.reading.date, date_mended: undefined } : null;
+  const reply = await call('reading.put', { receipt_id: id, revision, reading: sent, photos_read: read });
+  keepMended(id, mended && reply.written ? { date: mended, at: reply.receipt.updated_at } : null);
+  return reply;
 }
 
 /** Photos taken out by "Take another photo", kept on this device until the page is closed so Undo can put them back. */

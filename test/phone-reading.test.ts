@@ -258,9 +258,10 @@ test('rule 1: no total, or an unsure one, is too unclear to keep; a clear receip
 test('the pass kept: a total two passes read alike wins over a surer store or date, which stay from the surest pass', () => {
   const judge = (l: OcrLine[]) => judged(l, CATS, TODAY);
   const pass = (s: string, conf = 90) => { const lines = L(s, conf); return { lines, ...judge(lines) }; };
-  const top = 'COSTCO\nWHOLESALE\nMILK 3.00\nBREAD 5.00';
-  const sure = pass(top + '\nSUBTOTAL 8.00\nTAX 0.11\nTOTAL 88.11\n1/10/2026 18:11', 95);
-  const a = pass(top + '\nSUBTOTAL 8.00\nTAX 0.11\nTOTAL 8.11\n91/18/2826 18:11', 60);
+  // nothing adds up on any pass (items 7.00, subtotal 8.10, tax 0.11): the vote decides
+  const top = 'COSTCO\nWHOLESALE\nMILK 3.00\nBREAD 4.00';
+  const sure = pass(top + '\nSUBTOTAL 8.10\nTAX 0.11\nTOTAL 88.11\n1/10/2026 18:11', 95);
+  const a = pass(top + '\nSUBTOTAL 8.10\nTAX 0.11\nTOTAL 8.11\n91/18/2826 18:11', 60);
   const b = pass('C0STC0\nMILK 3.00\nTOTAL 8.11', 50);
   assert.ok(sure.overall > a.overall && sure.overall > b.overall);
   const kept = chosenPass([sure, a, b], judge);
@@ -272,6 +273,55 @@ test('the pass kept: a total two passes read alike wins over a surer store or da
   assert.equal(chosenPass([sure, a, b, pass(top + '\nTOTAL 88.11', 40)], judge), sure);
   // the surest pass agrees: it is kept as it is
   assert.equal(chosenPass([sure, pass(top + '\nTOTAL 88.11', 40), a], judge), sure);
+});
+
+test('gate L21: a pass whose items and tax add up to its own total wins over a vote', () => {
+  const judge = (l: OcrLine[]) => judged(l, CATS, TODAY);
+  const pass = (s: string, conf = 90) => { const lines = L(s, conf); return { lines, ...judge(lines) }; };
+  const top = 'CORNER MARKET\n1/10/2026\nMILK 3.00\nBREAD 5.00\nSUBTOTAL 8.00\nTAX 0.11';
+  const clear = pass(top + '\nTOTAL 8.11', 95);
+  assert.ok(clear.addsUp && !clear.unclear);
+  // two weaker passes drop the same digit of the total only: the clear pass stays as it is
+  const weak = pass(top + '\nTOTAL 3.11', 50);
+  assert.equal(chosenPass([clear, weak, pass(top + '\nTOTAL 3.11', 45)], judge), clear);
+  // the surest pass does not add up, another does: that one, not the vote
+  const off = pass('CORNER MARKET\n1/10/2026\nMILK 3.00\nBREAD 5.00\nTOTAL 88.11', 98);
+  const adds = pass(top + '\nTOTAL 8.11', 40);
+  assert.ok(off.overall > adds.overall && !off.addsUp);
+  assert.equal(chosenPass([off, weak, pass(top + '\nTOTAL 3.11', 45), adds], judge), adds);
+});
+
+test('gate L19: dates only from date lines, never an item line with its price or a code; a mended date is marked', () => {
+  const dateOf = (t: string) => readLines(L('SHOP\n' + t + '\nA 1.00\nTOTAL 1.00'), CATS, TODAY).date;
+  assert.equal(dateOf('MAYO @2.25\nMARINARA @1.26\nDECAF 12 24CT 9.99\n11/20/2026 10:12'), '2026-11-20');
+  assert.equal(dateOf('MAYO @2.25'), null);
+  assert.equal(dateOf('MARINARA @1.26'), null);
+  assert.equal(dateOf('DECAF 12 24CT'), null);
+  assert.equal(dateOf('TRN 98-12-25'), null);
+  assert.equal(dateOf('AUTH 98/11/25'), null);
+  assert.equal(dateOf('SKU 88-11-22-25'), null);
+  assert.equal(dateOf('REF# 11/20/25'), null);
+  assert.equal(dateOf('GIFT TAG 11-05-25 3.99'), null);
+  // dates as printed still read, with a time or text after them
+  assert.equal(dateOf('11/20/2026 10:12 PM REG 4'), '2026-11-20');
+  assert.equal(dateOf("Nov@3'26 7:41PM"), '2026-11-03');
+  assert.equal(dateOf('September 5, 2026'), '2026-09-05');
+  assert.equal(dateOf('#4 APRO4 16 5:09PM'), '2016-04-04');
+  assert.equal(readLines(L('SHOP\n84/20/2826 12:18\nTOTAL 1.00'), CATS, TODAY).date_mended, true);
+  assert.equal(readLines(L('SHOP\n04/20/2026 12:18\nTOTAL 1.00'), CATS, TODAY).date_mended, undefined);
+});
+
+test('gate L20: chain cues only from the header and footer, never an item, card or gift-card line', () => {
+  const storeOf = (t: string) => readLines(L(t), CATS, TODAY).store;
+  assert.equal(storeOf('PUBLIX\nDOVE EXTRA CARE BODY WASH 6.99\nTOTAL 6.99'), 'Publix');
+  assert.equal(storeOf('WALGREENS\nEXTRACARE HAND CREAM 4.99\nTOTAL 4.99\nwalgreens.com'), 'Walgreens');
+  assert.equal(storeOf('SPROUTS\nAPPLES 2.00\nTOTAL 2.00\nCOSTCO ANYWHERE VISA'), 'Sprouts');
+  assert.equal(storeOf('SAFEWAY\nWALMART.COM GIFT CARD 25.00\nTOTAL 25.00'), 'Safeway');
+  assert.equal(storeOf('SPROUTS\nAPPLES 2.00\nTOTAL 2.00\nTARGET CIRCLE CARD'), 'Sprouts');
+  // an item line deep in a long receipt is no cue either, even without a price on it
+  assert.equal(storeOf('CORNER MARKET\n' + Array.from({ length: 10 }, (_, i) => 'ITEM ' + i + ' 1.00').join('\n') + '\nSHOPPING AT KROGER\n1.00\nTOTAL 11.00'), 'Corner Market');
+  // the footer still speaks: a slogan or the chain's own address after the total
+  assert.equal(storeOf('STORE 12\nAPPLES 2.00\nTOTAL 2.00\nThank you for shopping at Kroger'), 'Kroger');
 });
 
 test('a mended date is never impossible or after today: no date then (the form starts from the day added, marked)', () => {

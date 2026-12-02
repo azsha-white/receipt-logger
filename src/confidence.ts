@@ -9,7 +9,8 @@
 // where the total's number separates right from wrong well enough to decide when to ask for another photo.
 import { amountAtEnd, moneyStyleOf, dateIn, readLines, type OcrLine, type RawReading } from './phone-reading.ts';
 
-export type Confidence = { overall: number; store: number; date: number; total: number; items: number; why: string[] };
+/** addsUp: the items plus tax (and tip), or the subtotal plus tax, come to the total as printed. */
+export type Confidence = { overall: number; store: number; date: number; total: number; items: number; why: string[]; addsUp: boolean };
 
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -84,7 +85,7 @@ export function confidenceOf(lines: readonly OcrLine[], r: RawReading, today: st
   const w = { store: 1, date: 1, total: 2, items: 1 };
   const sw = w.store + w.date + w.total + w.items;
   const g = (Object.keys(w) as (keyof typeof w)[]).reduce((s, k) => s + w[k] * Math.log((f[k] + 1) / 101), 0) / sw;
-  return { overall: clamp(Math.exp(g) * 101 - 1), ...f, why };
+  return { overall: clamp(Math.exp(g) * 101 - 1), ...f, why, addsUp: itemsAdd || subAdds };
 }
 
 /**
@@ -98,5 +99,5 @@ export const UNCLEAR_BELOW = 50;
 export function judged(lines: OcrLine[], categories: readonly string[], today: string) {
   const reading = readLines(lines, categories, today);
   const c = confidenceOf(lines, reading, today);
-  return { reading, c, overall: c.overall, unclear: reading.total_cents === null || c.total < UNCLEAR_BELOW };
+  return { reading, c, overall: c.overall, unclear: reading.total_cents === null || c.total < UNCLEAR_BELOW, addsUp: c.addsUp };
 }

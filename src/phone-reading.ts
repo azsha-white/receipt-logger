@@ -10,6 +10,8 @@ export type RawItem = { description: string; qty: number | null; amount_cents: n
 /** The shape the script's reader answers with (readerSchema_ in apps-script/Reader.js). */
 export type RawReading = {
   store: string | null; date: string | null; tax_cents: number | null; tip_cents: number | null; total_cents: number | null; items: RawItem[];
+  /** The date was put right from 0s read as 8 or 9: it is shown marked "check the date", never sent as read. */
+  date_mended?: boolean;
 };
 
 /** Below this the OCR itself was not sure of the line. */
@@ -185,13 +187,38 @@ const storeOrChain = (read: string | null, chain: string | null) =>
 /** The chain a receipt's own words name, if any. */
 export function chainOf(texts: readonly string[]): string | null {
   const t = texts.map((s) => s.toLowerCase().replace(/\s+/g, ' ').trim());
-  for (const [name, anywhere, top] of CHAINS) if (t.some((s, i) => !!anywhere?.test(s) || (i < 8 && !!top?.test(s)))) return name;
-  return null;
+  // Only the header (the top lines) and the footer (after the first total line) speak for the store; an item, card or
+  // gift-card line names what was bought or paid with ("DOVE EXTRA CARE 6.99", "COSTCO ANYWHERE VISA").
+  const totalAt = t.findIndex((s) => /\b(?:sub ?-?total|total|balance due|amount due|amt due)\b/.test(s));
+  const footer = totalAt >= 0 ? totalAt + 1 : Math.max(8, t.length - 8);
+  const own = (s: string, i: number) =>
+    (i < 8 || i >= footer) && !/\b(?:gift ?cards?|cards?|visa|master ?card|amex|discover|debit|credit)\b/.test(s) && !/(?<![-\d.,])\$?\d+[.,]\d{2}\s*[a-z*]{0,2}$/.test(s);
+  const found = new Set<string>();
+  for (const [name, anywhere, top] of CHAINS) if (t.some((s, i) => own(s, i) && (!!anywhere?.test(s) || (i < 8 && !!top?.test(s))))) found.add(name);
+  // Two chains cued (a Walgreens receipt selling an "Extra Care" product): no chain.
+  return found.size === 1 ? [...found][0]! : null;
 }
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8, agus: 8, sep: 9, sept: 9, oct: 10, okt: 10, nov: 11, nop: 11, dec: 12, des: 12, peb: 2,
 };
+/** Month names as printed, whole: "Sept", "December", "Agustus"; never "MAYO" or "DECAF". */
+const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december', 'januari', 'februari', 'pebruari', 'maret', 'mei', 'juni', 'juli', 'agustus', 'agt', 'oktober', 'nopember', 'desember'];
+const monthOf = (word: string): number | undefined => {
+  const w = word.toLowerCase();
+  const key = Object.keys(MONTHS).filter((k) => w.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+  return key && (w === key || MONTH_NAMES.some((n) => n.startsWith(w))) ? MONTHS[key] : undefined;
+};
+/**
+ * Whether a date found in a line is one: not a number after a transaction, reference, approval or item code
+ * ("TRN 98-12-25", "AUTH 98/11/25", "#12-05-18"), and not on an item line that ends in its price.
+ */
+function dateLike(t: string, m: RegExpExecArray): boolean {
+  const before = t.slice(0, m.index);
+  if (/(?:\b(?:trn|tran|trans|txn|ref|auth|appr|approval|sku|upc|id|seq|inv|invoice|order|ord|acct|code|no)\b|#)\W{0,3}$/i.test(before)) return false;
+  const after = t.slice(m.index + m[0].length);
+  return !/^\s*(?!(?:[01]?\d|2[0-3])[:.][0-5]\d\b)(?:\S.*\s)?\$?\d+[.,]\d{2}-?\s*[A-Z*]{0,2}\s*$/.test(after);
+}
 const pad = (n: number) => String(n).padStart(2, '0');
 const year = (y: string) => (y.length === 2 ? 2000 + Number(y) : Number(y));
 function day(y: number, m: number, d: number, latest: string): string | null {
@@ -207,10 +234,11 @@ function day(y: number, m: number, d: number, latest: string): string | null {
  * @param mend also read a numeric date whose 0s were read as 8 or 9 (only when no line has a date as printed)
  */
 export function dateIn(text: string, latest: string, mend = false): string | null {
-  const t = text.replace(/(?<=\d)[Oo](?=\d)|(?<=\d)[Oo]\b|\b[Oo](?=\d)/g, '0');
+  let t = text.replace(/(?<=\d)[Oo](?=\d)|(?<=\d)[Oo]\b|\b[Oo](?=\d)/g, '0');
   let m = /\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/.exec(t);
-  if (m) return day(Number(m[1]), Number(m[2]), Number(m[3]), latest);
+  if (m) return dateLike(t, m) ? day(Number(m[1]), Number(m[2]), Number(m[3]), latest) : null;
   m = /\b(\d{1,2})\s?([-/.])\s?(\d{1,2})\s?([-/.])\s?(\d{4}|\d{2})(?!\d)/.exec(t);
+  if (m && !dateLike(t, m)) return null;
   if (m) {
     const read = (a: number, b: number, y: number) => (a > 12 ? day(y, b, a, latest) : day(y, a, b, latest) ?? day(y, b, a, latest));
     const found = read(Number(m[1]), Number(m[3]), year(m[5]!));
@@ -221,11 +249,16 @@ export function dateIn(text: string, latest: string, mend = false): string | nul
     return read(Number(zero(m[1]!)), Number(zero(m[3]!)), year(m[5]!.length === 4 ? m[5]!.replace(/^2[89]/, '20') : m[5]!));
   }
   const words = Object.keys(MONTHS).join('|');
-  m = new RegExp('\\b(\\d{1,2})[\\s.-]*(' + words + ')[a-z]*\\.?[\\s,.-]*(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
-  if (m) return day(year(m[3]!), MONTHS[m[2]!.toLowerCase()]!, Number(m[1]), latest);
-  // "Apr 17, 2025", "May 5th 2025" and the restaurant tills' "May05'25" (its 0 sometimes read as @).
-  m = new RegExp('\\b(' + words + ')[a-z]*\\.?\\s*([@\\d]?\\d)(?:st|nd|rd|th)?[\\s,.\'’"`-]*(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
-  if (m) return day(year(m[3]!), MONTHS[m[1]!.toLowerCase()]!, Number(m[2]!.replace('@', '0')), latest);
+  // "APRO4 16": a 0 read as O right after the month word.
+  t = t.replace(new RegExp('(?<=\\b(?:' + words + ')[a-z]*)[Oo](?=\\d)', 'gi'), '0');
+  m = new RegExp('\\b(\\d{1,2})[\\s.-]*((?:' + words + ')[a-z]*)\\.?[\\s,.-]*(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
+  if (m && monthOf(m[2]!) && dateLike(t, m)) return day(year(m[3]!), monthOf(m[2]!)!, Number(m[1]), latest);
+  // "Apr 17, 2025", "May 5th 2025" and the restaurant tills' "May05'25" (its 0 sometimes read as @, taken only before
+  // the till's quote: "MAYO @2.25" is a price).
+  m = new RegExp('\\b((?:' + words + ')[a-z]*)\\.?\\s*([@\\d]?\\d)(?:st|nd|rd|th)?([\\s,.\'’"`-]*)(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
+  if (m && monthOf(m[1]!) && dateLike(t, m) && (!m[2]!.includes('@') || /['’"`]/.test(m[3]!))) {
+    return day(year(m[4]!), monthOf(m[1]!)!, Number(m[2]!.replace('@', '0')), latest);
+  }
   return null;
 }
 
@@ -461,7 +494,8 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
   const firstPrice = amounts.findIndex(Boolean);
   let date: string | null = null;
   for (const l of lines) if ((date = dateIn(l.text, latest))) break;
-  if (!date) for (const l of lines) if ((date = dateIn(l.text, latest, true))) break;
+  let mended = false;
+  if (!date) for (const l of lines) if ((date = dateIn(l.text, latest, true))) { mended = true; break; }
   const totalAmount = total as Amount | null;
   return {
     store: storeOrChain(storeOf(lines, firstMoney >= 0 ? firstMoney : firstPrice), chainOf(lines.map((l) => l.text))),
@@ -470,13 +504,17 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
     tip_cents: tip,
     total_cents: totalAmount ? totalAmount.cents : null,
     items,
+    ...(mended && date ? { date_mended: true } : {}),
   };
 }
 
 // ---- choosing among the OCR passes of one photo
 
-/** What the rules made of one OCR pass: how sure they are overall, whether the total is too unsure to keep, the total. */
-export type Judged = { overall: number; unclear: boolean; reading: { total_cents: number | null } };
+/**
+ * What the rules made of one OCR pass: how sure they are overall, whether the total is too unsure to keep, whether the
+ * items (or the subtotal) and tax add up to the total, and the total.
+ */
+export type Judged = { overall: number; unclear: boolean; addsUp: boolean; reading: { total_cents: number | null } };
 export type Pass<L extends OcrLine = OcrLine> = Judged & { lines: L[] };
 
 const TOTAL_BLOCK = /sub|total|tota|ttl|tax|due|bal/i;
@@ -491,10 +529,13 @@ function totalBlock(lines: readonly OcrLine[], total: number | null): [start: nu
 }
 
 /**
- * Which reading of one photo to keep. The total matters most, so a surer-looking store or date never wins over it: a
- * total that two or more passes read alike (and no other total as often) is kept. The store, date and items still come
- * from the pass the rules are surest of overall, with the agreed pass's subtotal-to-total block in place of its own,
- * when that reading keeps the agreed total; otherwise the agreed pass is kept whole. With no agreed total, the surest.
+ * Which reading of one photo to keep. The total matters most, so a surer-looking store or date never wins over it.
+ * With no agreed total the surest pass is kept, as it always was. When passes disagree with the surest, a pass whose
+ * own items (or subtotal) and tax add up to its total is the best proof: the surest of those is kept. Only when no
+ * pass adds up, a total that two or more passes read alike (and no other total as often) is kept. The
+ * store, date and items then still come from the pass the rules are surest of overall, with the agreed pass's
+ * subtotal-to-total block in place of its own, when that reading keeps the agreed total; otherwise the agreed pass is
+ * kept whole. With nothing adding up and no agreed total, the surest pass.
  */
 export function chosenPass<L extends OcrLine>(passes: readonly Pass<L>[], judge: (lines: L[]) => Judged): Pass<L> {
   const surest = (ps: readonly Pass<L>[]) => ps.reduce((b, p) => (p.overall > b.overall ? p : b));
@@ -507,6 +548,8 @@ export function chosenPass<L extends OcrLine>(passes: readonly Pass<L>[], judge:
   const total = tops[0]![0];
   const agreed = surest(passes.filter((p) => p.reading.total_cents === total));
   if (agreed === best) return best;
+  const adding = passes.filter((p) => p.addsUp);
+  if (adding.length) return adding.includes(best) ? best : surest(adding);
   const theirs = totalBlock(agreed.lines, total);
   const start = best.lines.findIndex((l) => TOTAL_BLOCK.test(l.text));
   if (!theirs || start < 0) return agreed;

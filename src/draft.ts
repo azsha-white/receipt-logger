@@ -28,6 +28,8 @@ export type Draft = {
   learned?: { store?: string; items?: Record<string, { name?: string; category?: string }>; /** The store the item fills are of. */ at?: string };
   /** Versions this form has sent, so a lost answer is not taken for the other person's change. */
   sent: string[];
+  /** A date this device read from 0s printed faintly (read as 8 or 9) and put right: shown marked until typed over. */
+  date_check?: string;
 };
 
 export const blankItem = (rows: { category: string }[]): DraftItem =>
@@ -61,6 +63,19 @@ export function dayAdded(r: Receipt): string {
  */
 export const noDateRead = (r: Receipt) => !r.checked_at && !!readBy(r) && !r.date && !!dayAdded(r);
 
+/**
+ * A date put right from a faint print (0 read as 8 or 9) is never sent as read: the Sheet gets no date, so every other
+ * device starts from the day added, marked. The phone that read it keeps the date it put right, for that same
+ * reading only, and the form starts from it marked "check the date".
+ */
+export type MendedDate = { date: string; at: string };
+export function withMendedDate(d: Draft, r: Receipt, mended: MendedDate | undefined): Draft {
+  if (!mended || mended.at !== readingOf(r) || !noDateRead(r) || d.date !== dayAdded(r)) return d;
+  d.date = mended.date;
+  d.date_check = mended.date;
+  return d;
+}
+
 export function draftOf(r: Receipt, items: SavedItem[]): Draft {
   return {
     receipt_id: r.receipt_id, store: r.store, date: r.date || (noDateRead(r) ? dayAdded(r) : ''), total: plainMoney(r.total_cents), extra: plainMoney(r.extra_cents),
@@ -84,7 +99,7 @@ export const isBlank = (d: Draft) =>
 
 /** The same typing, whatever was sent before. */
 export const sameTyping = (a: Draft, b: Draft) => {
-  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, learned: undefined, items: kept(d) });
+  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, learned: undefined, date_check: undefined, items: kept(d) });
   return bare(a) === bare(b);
 };
 
@@ -114,6 +129,7 @@ export const asDollars = (plain: string) => formatMoney(parseMoney(plain) ?? 0);
  */
 export function fillFromReading(d: Draft, old: Draft, read: Draft): void {
   for (const key of ['store', 'date', 'total', 'extra'] as const) if (!d[key].trim() || d[key] === old[key]) d[key] = read[key];
+  d.date_check = read.date_check && d.date === read.date_check ? read.date_check : undefined;
   if (noItems(d) || JSON.stringify(kept(d)) === JSON.stringify(old.items)) d.items = read.items;
   d.read_at = read.read_at ?? '';
   // The learned marks go with the boxes that took the reading.

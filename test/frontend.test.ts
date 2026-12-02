@@ -5,7 +5,7 @@ import { fitInside, fromBase64, LONGEST_SIDE, sniffImageFormat } from '../src/fi
 import { APPS_SCRIPT_URL } from '../src/config.ts';
 import {
   backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, isBlank, moneyOf, needsPayer, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
-  dayAdded, noDateRead, readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
+  dayAdded, noDateRead, withMendedDate, readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
 } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
 import { afterClaude, firstReader, photoToRetake } from '../src/reader-pick.ts';
@@ -422,4 +422,24 @@ test('gate L12: a retake replaces only the unclear photo, the last one read; the
   assert.equal(photoToRetake([p('a', 1), p('b', 2), p('c', 3, 'elsewhere')], 20)?.photo_id, 'b');
   assert.equal(photoToRetake([p('a', 1), p('b', 2), p('c', 3)], 2)?.photo_id, 'b'); // only the first 2 were read
   assert.equal(photoToRetake([p('a', 1, 'elsewhere')], 20), null);
+});
+
+test('gate L19: a date put right from a faint print starts the form on the phone that read it, marked; elsewhere the day added', () => {
+  const at = new Date(2026, 10, 30, 21, 15).toISOString();
+  const r: Receipt = { ...READ, date: '', added_at: at, reading: 'phone-partly' };
+  const mended = { date: '2026-11-20', at: 'u2' };
+  const d = withMendedDate(draftOf(r, []), r, mended);
+  assert.deepEqual([d.date, d.date_check], ['2026-11-20', '2026-11-20']);
+  // without it (another device), or for another reading, or once saved: the day added, marked as before
+  assert.equal(withMendedDate(draftOf(r, []), r, undefined).date, '2026-11-30');
+  assert.equal(withMendedDate(draftOf(r, []), r, { ...mended, at: 'u1' }).date, '2026-11-30');
+  assert.equal(withMendedDate(draftOf({ ...r, checked_at: 'x' }, []), { ...r, checked_at: 'x' }, mended).date, '');
+  // the mark goes with the box: typing another date drops it
+  const old = newDraft(ID, 'photo', '');
+  const typed = { ...structuredClone(old), date: '2026-11-21' };
+  fillFromReading(typed, old, d);
+  assert.deepEqual([typed.date, typed.date_check], ['2026-11-21', undefined]);
+  const blank = structuredClone(old);
+  fillFromReading(blank, old, d);
+  assert.deepEqual([blank.date, blank.date_check], ['2026-11-20', '2026-11-20']);
 });

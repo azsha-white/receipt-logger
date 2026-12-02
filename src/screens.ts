@@ -680,8 +680,11 @@ function formScreen(id: string): HTMLElement {
     // No date printed: the day it was added stands in, marked until someone changes it or saves.
     const r = receiptOf(id);
     const dayIn = !!r && noDateRead(r) && d.date === dayAdded(r);
-    dateNote.hidden = !dayIn;
-    if (dayIn) f.date.input.classList.add('need');
+    // A date put right from a faint print (0 read as 8): marked to check until someone changes it or saves.
+    const mendIn = !!r && noDateRead(r) && !!d.date_check && d.date === d.date_check;
+    dateNote.hidden = !dayIn && !mendIn;
+    dateNote.textContent = mendIn ? 'The date was faint on the receipt. Please check it.' : 'No date on the receipt, used the day it was added.';
+    if (dayIn || mendIn) f.date.input.classList.add('need');
     mark(f.total.input, isBadAmount(d.total));
     mark(f.extra.input, isBadAmount(d.extra));
     const bad = badAmounts(d);
