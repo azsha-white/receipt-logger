@@ -87,6 +87,49 @@ test('dates in the ways receipts print them; none from the future', () => {
   assert.equal(dateOf('no date here'), null);
 });
 
+test('US dates: restaurant tills (May05\'25, a 0 read as @), 05/02/26, Apr 17, 2025, 07-22-25', () => {
+  const dateOf = (t: string) => readLines(L('SHOP\n' + t + '\nA 1.00\nTOTAL 1.00'), CATS, TODAY).date;
+  assert.equal(dateOf("Server: Tyler         May05'25 12:37PM"), '2025-05-05');
+  assert.equal(dateOf('Server: Tyler May@5"\'25 12:37PM'), '2025-05-05');
+  assert.equal(dateOf("Nov@3'26 7:28PM"), '2026-11-03');
+  assert.equal(dateOf("Jul11'25 5:22PM"), '2025-07-11');
+  assert.equal(dateOf('05/02/26 3:45pm'), '2026-05-02');
+  assert.equal(dateOf('Order Placed: Apr 17, 2025'), '2025-04-17');
+  assert.equal(dateOf('Jul 4th 2026'), '2026-07-04');
+  assert.equal(dateOf('07-22-25 11:49:27'), '2025-07-22');
+  assert.equal(dateOf("Dec31'26"), null);
+});
+
+test('a numeric date whose 0s were read as 8 or 9 is put right, only when no line has a date as printed', () => {
+  const dateOf = (t: string) => readLines(L('SHOP\n' + t + '\nA 1.00\nTOTAL 1.00'), CATS, TODAY).date;
+  assert.equal(dateOf('84/20/2826 12:18 STORE 6844 REG 1 TRAN'), '2026-04-20');
+  assert.equal(dateOf('87/81/26          08:05:04'), '2026-07-01');
+  assert.equal(dateOf('C1 05/86/26 3:57pm 189 14 131 845'), '2026-05-06');
+  assert.equal(dateOf('91/18/2826 18:11 582 7 255 52\n1/10/2026 18:11 582 7 255 52'), '2026-01-10');
+  assert.equal(dateOf('12/89/2075 08:17 pm'), null);
+  assert.equal(dateOf('2 @ 12.99/11.28'), null);
+  assert.equal(dateOf('Reg 12 05 18 Trans 4471'), null);
+});
+
+test('chains known by their own words when the name is only a logo; no cue, no chain', () => {
+  const storeOf = (t: string) => readLines(L(t + '\nA 1.00\nTOTAL 1.00'), CATS, TODAY).store;
+  assert.equal(storeOf('THE\nHOME\nDEPOT\nMore saving. More doing.\n729 E 14TH AVE, MESA, AZ 85201'), 'The Home Depot');
+  assert.equal(storeOf('Save money. Live better.\n( 859 ) 653 - 0630\nManager DEVON DAVIS'), 'Walmart');
+  assert.equal(storeOf('Omaha West - 402-489-9854\nEXPECT MORE. PAY LESS.\nHEALTH AND BEAUTY'), 'Target');
+  assert.equal(storeOf('WHOLESALE\nRaleigh #754\nTOTAL 1.00\nWhse:240 Trm:12 Trn:130 OP:577'), 'Costco');
+  assert.equal(storeOf('KROGER (937) 688-3141\n3759 N MAIN ST\nDAYTON, OH 45402'), 'Kroger');
+  assert.equal(storeOf('ALDI 380\n9296 Mill Creek Rd\nKnoxville, TN'), 'Aldi');
+  assert.equal(storeOf('[aLor)\nTOTAL 1.00\nThank you for shopping at ALDI\nwww.aldi.us'), 'Aldi');
+  assert.equal(storeOf('STORE #14652\n1384 HWY 60 W\nThank you for shopping Dollar General!'), 'Dollar General');
+  assert.equal(storeOf('DENVER,\nSALES#: 537340\nMYLOWES REWARDS 5% OFF 8.19-'), "Lowe's");
+  // the name as read stays when it already is the chain
+  assert.equal(storeOf('CVS pharmacy\nSTORE 23088\ncvs pharmacy - ExtraCare'), 'CVS pharmacy');
+  // gift cards and store brands sold elsewhere are not a cue
+  assert.equal(storeOf('FRESH MART\nKROGER 2% MILK 3.49\nAMAZON.COM GIFT CARD 25.00\nHOME DEPOT GIFT CARD 25.00'), 'Fresh Mart');
+  assert.equal(storeOf('CORNER MARKET\n123 Main St'), 'Corner Market');
+  assert.equal(storeOf('123 Main St\nSpringfield, IL 62701'), null);
+});
+
 test('categories come only from the household\'s own names, else Other', () => {
   const r = readLines(L('SHOP\nPAPER TOWELS 6.99\nBANANAS 1.36\nWIDGET 2.00\nTOTAL 10.35'), ['Groceries', 'Other'], TODAY);
   assert.deepEqual(r.items.map((i) => i.category_guess), ['Other', 'Groceries', 'Other']);

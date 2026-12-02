@@ -158,6 +158,37 @@ function storeOf(lines: { text: string; conf: number; raw?: string }[], firstMon
   return null;
 }
 
+/** Chains that often print their name only in a logo, known by other words on the receipt: a slogan, their own web
+ *  address, their rewards card or a thank-you line anywhere; or, in the top lines, the name with a phone or store number.
+ *  Only such a cue names the store: with none, the store is read as before. */
+const CHAINS: [name: string, anywhere: RegExp | null, top?: RegExp][] = [
+  ['Walmart', /save money\W+live better|\bwalmart\.com\b/],
+  ['Target', /expect more\W+pay less|\btarget\.com\b|\binform ?target\b|\btarget circle\b/],
+  ['Costco', /\bcostco\b|\bwhse\W*\d+\W*trm\b/],
+  ['Kroger', /\bshopping (?:at )?kroger\b|\bkroger (?:plus|savings)\b|\bkroger\.com\b/, /^\W*kroger\W*(?:\(\d{3,4}\)|#\s?\d|\d{3}\W\d{3}\W\d{4})/],
+  ['Aldi', /\baldi\W{0,2}[uy]s\b|\bshopping (?:at )?aldi\b/, /^\W*aldi (?:#\s?)?\d+\W*$/],
+  ['CVS', /\bcvs\W?pharmacy\b|\bextra ?care\b|\bextra ?bucks\b|\bcvs\.com\b/],
+  ['Walgreens', /\bshopping at walgreens\b|\bmy ?walgreens\b|\bwalgreens\.com\b/],
+  ['The Home Depot', /more saving\W+more doing|\bhomedepot\.com\b/],
+  ["Lowe's", /\bmy ?lowe'?s\b|\blowes\.com\b/],
+  ['Dollar General', /\bshopping dollar general\b|\bdg\.com\b/],
+  ['Amazon', /\bamazon\.com,? inc\b|\bamazon\.com order\b/],
+  ['Taco Bell', null, /\btaco bell (?:restaurant )?#\s?\d+/],
+  ["Applebee's", null, /^\W*applebee'?s\W*$/],
+];
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** The store line read, unless a chain's cue names another store: then the chain. */
+const storeOrChain = (read: string | null, chain: string | null) =>
+  chain && !squash(read ?? '').includes(squash(chain).replace(/^the/, '')) ? chain : read;
+
+/** The chain a receipt's own words name, if any. */
+export function chainOf(texts: readonly string[]): string | null {
+  const t = texts.map((s) => s.toLowerCase().replace(/\s+/g, ' ').trim());
+  for (const [name, anywhere, top] of CHAINS) if (t.some((s, i) => !!anywhere?.test(s) || (i < 8 && !!top?.test(s)))) return name;
+  return null;
+}
+
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8, agus: 8, sep: 9, sept: 9, oct: 10, okt: 10, nov: 11, nop: 11, dec: 12, des: 12, peb: 2,
 };
@@ -173,24 +204,28 @@ function day(y: number, m: number, d: number, latest: string): string | null {
 /**
  * The first date in a line. Month first when it could be either (US receipts), unless that day has not come yet.
  * @param latest the last day a receipt can have: tomorrow
+ * @param mend also read a numeric date whose 0s were read as 8 or 9 (only when no line has a date as printed)
  */
-export function dateIn(text: string, latest: string): string | null {
+export function dateIn(text: string, latest: string, mend = false): string | null {
   const t = text.replace(/(?<=\d)[Oo](?=\d)|(?<=\d)[Oo]\b|\b[Oo](?=\d)/g, '0');
   let m = /\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/.exec(t);
   if (m) return day(Number(m[1]), Number(m[2]), Number(m[3]), latest);
-  m = /\b(\d{1,2})\s?[-/.]\s?(\d{1,2})\s?[-/.]\s?(\d{4}|\d{2})(?!\d)/.exec(t);
+  m = /\b(\d{1,2})\s?([-/.])\s?(\d{1,2})\s?([-/.])\s?(\d{4}|\d{2})(?!\d)/.exec(t);
   if (m) {
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    const y = year(m[3]!);
-    if (a > 12) return day(y, b, a, latest);
-    return day(y, a, b, latest) ?? day(y, b, a, latest);
+    const read = (a: number, b: number, y: number) => (a > 12 ? day(y, b, a, latest) : day(y, a, b, latest) ?? day(y, b, a, latest));
+    const found = read(Number(m[1]), Number(m[3]), year(m[5]!));
+    if (found || !mend || m[2] !== m[4] || m[2] === '.') return found;
+    // Receipt printers' 0 is often read as 8 or 9 ("84/20/2826", "86/22/26"): a date that cannot be is tried again
+    // with those put back to 0 (the year's 28 to 20).
+    const zero = (s: string) => (s.length === 2 && /^[89]/.test(s) ? '0' + s[1] : s);
+    return read(Number(zero(m[1]!)), Number(zero(m[3]!)), year(m[5]!.length === 4 ? m[5]!.replace(/^2[89]/, '20') : m[5]!));
   }
   const words = Object.keys(MONTHS).join('|');
   m = new RegExp('\\b(\\d{1,2})[\\s.-]*(' + words + ')[a-z]*\\.?[\\s,.-]*(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
   if (m) return day(year(m[3]!), MONTHS[m[2]!.toLowerCase()]!, Number(m[1]), latest);
-  m = new RegExp('\\b(' + words + ')[a-z]*\\.?\\s*(\\d{1,2})(?:st|nd|rd|th)?[\\s,.-]*(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
-  if (m) return day(year(m[3]!), MONTHS[m[1]!.toLowerCase()]!, Number(m[2]), latest);
+  // "Apr 17, 2025", "May 5th 2025" and the restaurant tills' "May05'25" (its 0 sometimes read as @).
+  m = new RegExp('\\b(' + words + ')[a-z]*\\.?\\s*([@\\d]?\\d)(?:st|nd|rd|th)?[\\s,.\'’"`-]*(\\d{4}|\\d{2})(?!\\d)', 'i').exec(t);
+  if (m) return day(year(m[3]!), MONTHS[m[1]!.toLowerCase()]!, Number(m[2]!.replace('@', '0')), latest);
   return null;
 }
 
@@ -426,9 +461,10 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
   const firstPrice = amounts.findIndex(Boolean);
   let date: string | null = null;
   for (const l of lines) if ((date = dateIn(l.text, latest))) break;
+  if (!date) for (const l of lines) if ((date = dateIn(l.text, latest, true))) break;
   const totalAmount = total as Amount | null;
   return {
-    store: storeOf(lines, firstMoney >= 0 ? firstMoney : firstPrice),
+    store: storeOrChain(storeOf(lines, firstMoney >= 0 ? firstMoney : firstPrice), chainOf(lines.map((l) => l.text))),
     date,
     tax_cents: tax,
     tip_cents: tip,
