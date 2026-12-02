@@ -385,8 +385,9 @@ export function readLines(input: readonly OcrLine[], categories: readonly string
       continue;
     }
     if (other) { pending = null; last = null; continue; }
-    // A table border or speck read before the name ("| Coffee", "! 1 LRG DIET Coke", "I Cakes") is not part of it.
-    const start = splitQty(line.text.slice(0, a.at).replace(/(?:[Rr][Pp]\.?|IDR|\$)\s*$/, '').replace(/^\s*(?:[|!¦\[\]{}«»]+\s*|[Il]\s+(?=\d|\p{Lu}))+/u, ''));
+    // A table border read before the name ("| Coffee", "! 1 LRG DIET Coke") is not part of it. Letters always stay: a
+    // leading "I" may be printed ("I CANT BELIEVE"), so names stay exactly as printed (gate L16).
+    const start = splitQty(line.text.slice(0, a.at).replace(/(?:[Rr][Pp]\.?|IDR|\$)\s*$/, '').replace(/^\s*(?:[|!¦\[\]{}«»]+\s*)+/u, ''));
     let { name, qty } = nameAndQty(start.name, start.qty);
     let conf = line.conf;
     const weighed = /^\s*\d+(?:[.,]\d+)?\s*(?:lb|lbs|kg|g|oz)\b|@|\/\s*(?:lb|kg)\b/i.test(name);

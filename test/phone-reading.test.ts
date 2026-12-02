@@ -147,7 +147,7 @@ test('items round (batch 1 + 3): borders around a line, a subtotal read as an it
   // A table border after the price or before the name is not part of either.
   assert.equal(amountAtEnd('| Coffee                           2.69 |', 'cents')?.cents, 269);
   const yolk = readLines([X('YOLK', 0.3), X('I Cakes/Egg & Meat 9.99 |', 0.05), X('| Coffee 2.69 |', 0.05), X('SUBTOTAL: 12.68', 0.05), X('Sales Tax: 1.33', 0.05), X('TOTAL: 14.01', 0.05)], CATS, TODAY);
-  assert.deepEqual(yolk.items.map((i) => [i.description, i.amount_cents]), [['Cakes/Egg & Meat', 999], ['Coffee', 269]]);
+  assert.deepEqual(yolk.items.map((i) => [i.description, i.amount_cents]), [['I Cakes/Egg & Meat', 999], ['Coffee', 269]]);
   const mc = readLines(L('MCDONALDS\n1 HASH BROWN 1.49\n! 1 LRG DIET Coke 1.89\nSUB TOTAL 3.38\nTOTAL 3.38'), CATS, TODAY);
   assert.deepEqual(mc.items.map((i) => [i.description, i.qty]), [['HASH BROWN', 1], ['LRG DIET Coke', 1]]);
   // No subtotal line was read and the last "item" is the sum of the others: it was the subtotal.
@@ -172,6 +172,11 @@ test('items round (batch 1 + 3): borders around a line, a subtotal read as an it
   const gas = readLines(L('SPEEDWAY\nPOP 1.39\nGROCERY 4.29\nTAX1 0.10\nTAX3 0.46\nTOTAL 6.24'), CATS, TODAY);
   assert.deepEqual(gas.items.map((i) => i.description), ['POP', 'GROCERY']);
   assert.equal(gas.tax_cents, 56);
+});
+
+test('gate L16: only table-border marks are taken off the front of a name, never a printed word', () => {
+  const r = readLines(L('PANTRY\nI CANT BELIEVE 3.99\n| BUTTER 2.00\n[ MILK 1.50\nTOTAL 7.49'), CATS, TODAY);
+  assert.deepEqual(r.items.map((i) => i.description), ['I CANT BELIEVE', 'BUTTER', 'MILK']);
 });
 
 test('rule 3: item names exactly as printed, only the price taken off', () => {
