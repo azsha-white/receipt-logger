@@ -1,4 +1,27 @@
-# DEVL# 2026-12-02 — Owner sets up from a link (branch `remote-setup`, not released)
+# DEVLOG
+
+Newest entry on top. One entry per finished feature or session.
+
+---
+
+# 2026-12-03 — Fix: Phone link gave a dead address (branch `fix-phone-link`, not released)
+
+On a real copy of the template, `ScriptApp.getService().getUrl()` gave an /exec address (a shorter id) that is not the deployment and answers 404, so 4. Phone link handed out a dead link with a red warning. The real Web app URL from Manage deployments answered POST whoami with SIGN_IN.
+
+**State now**
+- Observed: `npm test` 196 of 196 (owner-setup: Google's address dead asks to paste; pasted good gives the link; pasted bad is refused and not kept; a kept address that stopped answering is asked for again; signed-in-only access gives no link); `npm run build` clean.
+- Not observed: the new check against a real deployment (UrlFetchApp POST to its own /exec, following Google's redirect). If Google ever answers that fetch differently, owners get no link at all, only the paste box.
+
+**Shape**
+- `Setup.js` `menuPhoneLink`: tries the kept `WEB_APP_URL`, then getService's /exec, each with `answersLikeUs_` (POST `{"action":"whoami"}` as text/plain, must answer SIGN_IN). The first that answers is kept and shown. None: a prompt with the Manage deployments clicks; a pasted address must be an /exec and must answer, else it is refused and not kept. The dialog never shows a warning; a failure shows no link.
+- 3. How to publish and OWNER-SETUP step 4 say to copy the Web app URL after Deploy. `dev/fake-google.ts` answers POST through doPost and records `service.requests`.
+
+**Gotchas**
+- Never trust getService().getUrl() in a Sheet-bound script as the deployment address.
+
+---
+
+# 2026-12-02 — Owner sets up from a link (branch `remote-setup`, not released)
 
 Sarah and Michael set up alone from a link and `docs/OWNER-SETUP.md`: copy the template Sheet, then the menu Receipt Logger > 1. Set up, 2. Set passcode, 3. How to publish, 4. Phone link. The phone link is `https://azsha-white.github.io/receipt-logger/#connect=<their /exec URL>`.
 
@@ -21,12 +44,6 @@ Sarah and Michael set up alone from a link and `docs/OWNER-SETUP.md`: copy the t
 - Never run Set up or Set passcode in the template.
 - IndexedDB delete is blocked by an open connection: `queue.ts` now closes on `versionchange`.
 - In bash, `mklink` through `cmd //c` loses its switches; make the junction with PowerShell `New-Item -ItemType Junction`, and remove it with `cmd /c rmdir` (never `rm -rf`).
-
----
-
-OG
-
-Newest entry on top. One entry per finished feature or session.
 
 ---
 

@@ -5,6 +5,11 @@ the new version number. Versions follow x.y.z: `patch` for fixes, `minor` for ne
 need the owner to redo setup.
 
 ## Unreleased
+- **Phone link** no longer hands out a dead address. In a copied Sheet, Google can name an address that is not the
+  deployment and answers "page not found". The link is shown only for an address that answered like the script; else
+  it asks for the **Web app URL** from **Deploy > Manage deployments**, checks it, keeps it, and refuses one that does
+  not answer. A kept address that stopped answering is asked for again. **3. How to publish** and the owner guide say
+  to copy the Web app URL after Deploy.
 
 ## v0.3.0 — 2026-12-03
 - Owners set up from a link: copy the template Sheet, then **Receipt Logger → 1. Set up, 2. Set passcode, 3. How to

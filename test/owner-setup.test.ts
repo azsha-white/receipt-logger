@@ -10,6 +10,9 @@ const PASS = 'teapot lantern otter quilt';
 const NONCE = 'ab'.repeat(32);
 const EXEC = 'https://script.google.com/macros/s/FAKE-deployment_789/exec';
 const DEV = 'https://script.google.com/macros/s/FAKE-script-id/dev';
+/** What getService().getUrl() gave in a real copy: an /exec address that is not the deployment and answers 404. */
+const DEAD = 'https://script.google.com/macros/s/FAKE-head-id/exec';
+const OTHER = 'https://script.google.com/macros/s/FAKE-other-deployment/exec';
 
 function quick(): FakeGoogle {
   const g = makeGoogle();
@@ -113,11 +116,12 @@ test('Round 13 L26: a Sheet set up before the Sheet id was kept keeps its passco
   assert.equal(JSON.parse(g.props.get('SHEET_ID')!), 'FAKE-sheet-original');
 });
 
-test('How to publish lists the clicks: Web app, Execute as Me, Who has access Anyone, then Phone link', () => {
+test('How to publish lists the clicks: Web app, Execute as Me, Who has access Anyone, copy the Web app URL, then Phone link', () => {
   const g = quick();
   g.gas.menuPublishSteps();
   const steps = g.ui.alerts.at(-1)!;
-  for (const words of ['Extensions > Apps Script', 'New deployment', 'Web app', 'Execute as: Me', 'Who has access: Anyone', '4. Phone link']) {
+  for (const words of ['Extensions > Apps Script', 'New deployment', 'Web app', 'Execute as: Me', 'Who has access: Anyone',
+    'Copy the Web app URL', 'Manage deployments', '4. Phone link']) {
     assert.ok(steps.includes(words), words);
   }
 });
@@ -133,22 +137,72 @@ test('Phone link says which step is missing: Set up, then the passcode', () => {
   assert.equal(g.ui.dialogs.length, 0);
 });
 
-test('Phone link, published: the link opens the page connected to this script, with a Copy button', () => {
+/** The one link the dialog shows, and that it shows no warning. */
+function shownLink(g: FakeGoogle): string {
+  const d = g.ui.dialogs.at(-1)!;
+  assert.equal(d.title, 'Phone link');
+  assert.doesNotMatch(d.html, /did not answer|b3261e/);
+  return /value="([^"]+)"/.exec(d.html)![1]!;
+}
+const kept = (g: FakeGoogle) => JSON.parse(g.props.get('WEB_APP_URL') ?? 'null') as string | null;
+
+test('Phone link, published: Google\'s address answers, so the link opens the page connected to this script, with a Copy button', () => {
   const g = ownerCopy();
   g.service.url = EXEC;
   g.service.deployedAt = EXEC;
   g.gas.menuPhoneLink();
   assert.equal(g.ui.prompts.length, 0);
   const d = g.ui.dialogs.at(-1)!;
-  assert.equal(d.title, 'Phone link');
   assert.ok(d.html.includes('value="' + phoneLink(EXEC) + '"'));
   assert.match(d.html, /<button id="copy"/);
   assert.match(d.html, /in person, never in a message/);
-  assert.doesNotMatch(d.html, /did not answer/);
   assert.ok(!d.html.includes(PASS));
+  assert.equal(kept(g), EXEC);
+  // It asked the address the way the page does, as a stranger: POST whoami, answered SIGN_IN.
+  assert.deepEqual(g.service.requests.map((r) => [r.url, r.method, JSON.parse(r.payload).action]), [[EXEC, 'post', 'whoami']]);
   // What the phone does with it.
-  const link = /value="([^"]+)"/.exec(d.html)![1]!;
-  assert.equal(connect(link, null, 'PASTE_APPS_SCRIPT_URL_HERE', () => true).url, EXEC);
+  assert.equal(connect(shownLink(g), null, 'PASTE_APPS_SCRIPT_URL_HERE', () => true).url, EXEC);
+});
+
+test('Phone link: Google\'s address is dead (seen on a real copy), so it asks for the Web app URL and shows no link until one answers', () => {
+  const g = ownerCopy();
+  g.service.url = DEAD;
+  g.service.deployedAt = EXEC;
+  g.ui.answers = [EXEC];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 1);
+  assert.match(g.ui.prompts[0]!, /did not answer as the published script, so there is no link yet/);
+  assert.match(g.ui.prompts[0]!, /Extensions > Apps Script, then Deploy > Manage deployments.*Copy under Web app URL/);
+  assert.equal(shownLink(g), phoneLink(EXEC));
+  assert.ok(!g.ui.dialogs.some((d) => d.html.includes(encodeURIComponent(DEAD)) || d.html.includes(DEAD)));
+  assert.equal(kept(g), EXEC);
+  // Next time the pasted address wins over Google's, and nothing is asked.
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 1);
+  assert.equal(shownLink(g), phoneLink(EXEC));
+});
+
+test('Phone link: a pasted address that does not answer like this script is refused, not kept, and gives no link', () => {
+  const g = ownerCopy();
+  g.service.url = DEAD;
+  g.service.deployedAt = EXEC;
+  g.ui.answers = [OTHER, null];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 2);
+  assert.match(g.ui.prompts[1]!, /That address did not answer as this script, so there is no link yet.*Who has access: Anyone/);
+  assert.equal(g.ui.dialogs.length, 0);
+  assert.equal(kept(g), null);
+});
+
+test('Phone link, deployed for signed-in Google accounts only: nothing answers SIGN_IN, so no link at all', () => {
+  const g = ownerCopy();
+  g.service.url = EXEC; // the fetch gets a Google sign-in page, not our answer
+  g.ui.answers = [EXEC, null];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 2);
+  assert.match(g.ui.prompts[1]!, /That address did not answer/);
+  assert.equal(g.ui.dialogs.length, 0);
+  assert.ok(g.log.includes('webapp.fetch'));
 });
 
 test('Phone link, not published yet: it asks for the Web app URL, refuses a test address, and keeps a good one', () => {
@@ -158,12 +212,28 @@ test('Phone link, not published yet: it asks for the Web app URL, refuses a test
   g.gas.menuPhoneLink();
   assert.equal(g.ui.prompts.length, 3);
   assert.match(g.ui.prompts[0]!, /3\. How to publish/);
+  assert.doesNotMatch(g.ui.prompts[0]!, /did not answer/); // nothing was known, so nothing failed
   assert.match(g.ui.prompts[1]!, /ends with \/exec/);
-  assert.ok(g.ui.dialogs.at(-1)!.html.includes(phoneLink(EXEC)));
+  assert.equal(shownLink(g), phoneLink(EXEC));
   // Next time it needs nothing pasted.
   g.gas.menuPhoneLink();
   assert.equal(g.ui.prompts.length, 3);
   assert.equal(g.ui.dialogs.length, 2);
+});
+
+test('Phone link: a kept address that stopped answering (a new deployment) is asked for again and replaced', () => {
+  const g = ownerCopy();
+  g.service.deployedAt = EXEC;
+  g.ui.answers = [EXEC];
+  g.gas.menuPhoneLink();
+  assert.equal(kept(g), EXEC);
+  g.service.deployedAt = OTHER; // the owner archived that deployment and made a new one
+  g.ui.answers = [OTHER];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 2);
+  assert.match(g.ui.prompts[1]!, /did not answer as the published script/);
+  assert.equal(shownLink(g), phoneLink(OTHER));
+  assert.equal(kept(g), OTHER);
 });
 
 test('Phone link: Google naming only the test address, or refusing to say, is the same as not knowing', () => {
@@ -174,7 +244,8 @@ test('Phone link: Google naming only the test address, or refusing to say, is th
     g.ui.answers = [EXEC];
     g.gas.menuPhoneLink();
     assert.equal(g.ui.prompts.length, 1);
-    assert.ok(g.ui.dialogs.at(-1)!.html.includes(phoneLink(EXEC)));
+    assert.doesNotMatch(g.ui.prompts[0]!, /did not answer/);
+    assert.equal(shownLink(g), phoneLink(EXEC));
   }
 });
 
@@ -185,19 +256,8 @@ test('Phone link: Cancel shows nothing', () => {
   assert.equal(g.ui.dialogs.length, 0);
 });
 
-test('Phone link: an address that does not answer as Anyone still shows the link, with what to check', () => {
-  const g = ownerCopy();
-  g.service.url = EXEC; // deployed, but only for signed-in Google accounts: the fetch gets a sign-in page
-  g.gas.menuPhoneLink();
-  const d = g.ui.dialogs.at(-1)!;
-  assert.ok(d.html.includes(phoneLink(EXEC)));
-  assert.match(d.html, /did not answer as the published script.*Who has access: Anyone/);
-  assert.ok(g.log.includes('webapp.fetch'));
-});
-
 test('the dialog escapes what it shows', () => {
-  const html = makeGoogle().gas.phoneLinkHtml_('x"><script>alert(1)</script>', '<b>');
+  const html = makeGoogle().gas.phoneLinkHtml_('x"><script>alert(1)</script>');
   assert.ok(!html.includes('"><script>alert'));
   assert.ok(html.includes('x&quot;&gt;&lt;script&gt;'));
-  assert.ok(html.includes('&lt;b&gt;'));
 });

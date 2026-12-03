@@ -222,51 +222,62 @@ var PUBLISH_STEPS = [
   '3. Next to "Select type" click the gear, then Web app.',
   '4. Execute as: Me. Who has access: Anyone (not "Anyone with Google account").',
   '5. Click Deploy. If Google asks, click Authorize access and allow it as before.',
-  '6. Click Done and close that tab.',
+  '6. Copy the Web app URL it shows (it ends with /exec). Later, Deploy > Manage deployments shows it again.',
+  '7. Click Done.',
   '',
-  'Then come back here: Receipt Logger > 4. Phone link.'
+  'Then come back here: Receipt Logger > 4. Phone link, and paste the Web app URL if it asks.'
 ].join('\n');
 
 function menuPublishSteps() {
   SpreadsheetApp.getUi().alert(PUBLISH_STEPS);
 }
 
+/** Where the owner finds the address of the deployment. */
+var WEB_APP_URL_CLICKS = 'In the Sheet click Extensions > Apps Script, then Deploy > Manage deployments. ' +
+  'Click the Web app deployment, then Copy under Web app URL. It starts with https://script.google.com/ and ends with /exec.';
+
 /**
- * The web app address: what Google says this script is deployed at, else the one the owner pasted, else ''.
- * Google can name the test address (/dev) instead, which is no use to a phone, so only an /exec address counts.
+ * The addresses to try, best first: the one the owner pasted (kept), then what Google says this script is at.
+ * In a script bound to a Sheet, ScriptApp.getService().getUrl() can name an id that is not the deployment and answers
+ * "page not found" (seen 2026-12-03), so neither is trusted until it answers like this script (answersLikeUs_).
  */
-function webAppUrl_() {
-  var url = '';
+function webAppCandidates_() {
+  var found = [];
+  var kept = readText(readProp_(PROP_WEB_APP_URL, '')).trim();
+  if (isScriptUrl(kept)) found.push(kept);
+  var given = '';
   try {
     var service = ScriptApp.getService();
-    url = service && service.getUrl ? String(service.getUrl() || '') : '';
+    given = service && service.getUrl ? String(service.getUrl() || '').trim() : '';
   } catch (err) {
-    url = '';
+    given = '';
   }
-  if (isScriptUrl(url)) {
-    url = url.trim();
-    if (readProp_(PROP_WEB_APP_URL, '') !== url) writeProp_(PROP_WEB_APP_URL, url);
-    return url;
-  }
-  var kept = readProp_(PROP_WEB_APP_URL, '');
-  return isScriptUrl(kept) ? kept : '';
+  if (isScriptUrl(given) && found.indexOf(given) < 0) found.push(given);
+  return found;
 }
 
-/** '' when the script answers at this address like a published web app (SIGN_IN to a stranger), else what to check. */
-function checkWebApp_(url) {
-  var problem = 'This address did not answer as the published script. In the script, Deploy > Manage deployments should show ' +
-    'Web app, Execute as: Me, Who has access: Anyone. The link may still work: try it on a phone.';
+/**
+ * True when the address answers a stranger the way this script does: POST {"action":"whoami"} with no session gets
+ * SIGN_IN. A 404, a Google sign-in page (access not "Anyone") or anything else is false.
+ */
+function answersLikeUs_(url) {
   try {
-    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
-    if (res.getResponseCode() !== 200) return problem;
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post', contentType: 'text/plain', payload: JSON.stringify({ action: 'whoami' }),
+      muteHttpExceptions: true, followRedirects: true
+    });
+    if (res.getResponseCode() !== 200) return false;
     var body = JSON.parse(res.getContentText());
-    return body && body.ok === false && body.error && body.error.code === 'SIGN_IN' ? '' : problem;
+    return !!(body && body.ok === false && body.error && body.error.code === 'SIGN_IN');
   } catch (err) {
-    return problem;
+    return false;
   }
 }
 
-/** Shows the phone link with a Copy button. Says which step is missing if one is. */
+/**
+ * Shows the phone link with a Copy button, only for an address that answered like this script. Says which step is
+ * missing if one is. When no known address answers, it asks for the Web app URL, checks it and keeps it.
+ */
 function menuPhoneLink() {
   var ui = SpreadsheetApp.getUi();
   if (!spreadsheet_().getSheetByName(TAB_RECEIPTS) || copiedNotSetUp_()) {
@@ -277,23 +288,31 @@ function menuPhoneLink() {
     ui.alert('Do step 2 first: Receipt Logger > 2. Set passcode.');
     return;
   }
-  var url = webAppUrl_();
-  var problem = '';
+  var tried = webAppCandidates_();
+  var url = '';
+  for (var i = 0; i < tried.length && !url; i++) {
+    if (answersLikeUs_(tried[i])) url = tried[i];
+  }
+  var problem = tried.length
+    ? 'The address this Sheet knows did not answer as the published script, so there is no link yet.'
+    : '';
   while (!url) {
     var answer = ui.prompt('Phone link',
-      (problem ? problem + '\n\n' : '') + 'The script is not published yet, or Google did not say where. Do Receipt Logger > 3. How to publish.\n\n' +
-      'Already published? Paste the Web app URL here. In the script: Deploy > Manage deployments, then Copy under Web app URL. ' +
-      'It starts with https://script.google.com/ and ends with /exec.', ui.ButtonSet.OK_CANCEL);
+      (problem ? problem + '\n\n' : '') + 'Paste the Web app URL. ' + WEB_APP_URL_CLICKS + '\n\n' +
+      'Not published yet? Click Cancel and do Receipt Logger > 3. How to publish first.', ui.ButtonSet.OK_CANCEL);
     if (answer.getSelectedButton() !== ui.Button.OK) return;
     var pasted = answer.getResponseText().trim();
-    if (isScriptUrl(pasted)) {
-      writeProp_(PROP_WEB_APP_URL, pasted);
-      url = pasted;
-    } else {
+    if (!isScriptUrl(pasted)) {
       problem = 'That is not a Web app URL. It ends with /exec (an address ending in /dev is only for testing).';
+    } else if (!answersLikeUs_(pasted)) {
+      problem = 'That address did not answer as this script, so there is no link yet. Deploy > Manage deployments ' +
+        'should show Web app, Execute as: Me, Who has access: Anyone. Copy the Web app URL from there.';
+    } else {
+      url = pasted;
     }
   }
-  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url), checkWebApp_(url))).setWidth(480).setHeight(330);
+  if (readProp_(PROP_WEB_APP_URL, '') !== url) writeProp_(PROP_WEB_APP_URL, url);
+  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url))).setWidth(480).setHeight(300);
   ui.showModalDialog(html, 'Phone link');
 }
 
@@ -302,9 +321,8 @@ function escapeHtml_(text) {
 }
 
 /** The dialog: the link, a Copy button, and what to do with it. */
-function phoneLinkHtml_(link, problem) {
+function phoneLinkHtml_(link) {
   return '<div style="font:14px/1.45 Arial,sans-serif;color:#202124">' +
-    (problem ? '<p style="color:#b3261e">' + escapeHtml_(problem) + '</p>' : '') +
     '<p>Open this link on your phone and put in the passcode. Then send the link to the other person in a private message. ' +
     'Tell each other the passcode in person, never in a message.</p>' +
     '<input id="link" readonly value="' + escapeHtml_(link) + '" style="width:100%;box-sizing:border-box;padding:8px;font-size:13px" onclick="this.select()">' +

@@ -172,15 +172,18 @@ export function makeGoogle() {
   const ui = { prompts: [] as string[], alerts: [] as string[], answers: [] as (string | null)[], menu: [] as string[], dialogs: [] as { title: string; html: string }[] };
   /**
    * The web app. `deployedAt`: where it really answers, as Anyone. `url`: what ScriptApp.getService().getUrl() says, which
-   * can be null, the test address (/dev) or something else.
+   * can be null, the test address (/dev), an id that is not the deployment, or something else. `requests`: every fetch of it.
    */
   const service = {
     deployedAt: '',
     url: null as string | null,
     getUrlThrows: false,
-    answer: (url: string): { code: number; text: string } => (service.deployedAt !== '' && url === service.deployedAt
-      ? { code: 200, text: (ctx as unknown as { doGet: () => { text: string } }).doGet().text }
-      : { code: 404, text: '<html>Sorry, unable to open the file at this time.</html>' }),
+    requests: [] as { url: string; method: string; payload: string }[],
+    answer: (url: string, method: string, payload: string): { code: number; text: string } => {
+      if (service.deployedAt === '' || url !== service.deployedAt) return { code: 404, text: '<html>Sorry, unable to open the file at this time.</html>' };
+      const app = ctx as unknown as { doGet: () => { text: string }; doPost: (e: unknown) => { text: string } };
+      return { code: 200, text: method === 'post' ? app.doPost({ postData: { contents: payload } }).text : app.doGet().text };
+    },
   };
   const signed = (b: Uint8Array) => Array.from(b, (n) => (n > 127 ? n - 256 : n));
   const raw = (bytes: number[]) => Buffer.from(bytes.map((n) => n & 255));
@@ -279,7 +282,7 @@ export function makeGoogle() {
       createHtmlOutput: (html: string) => { const out = { html, setWidth: () => out, setHeight: () => out }; return out; },
     },
     UrlFetchApp: {
-      fetch: (url: string, options?: { headers?: Record<string, string>; payload?: string }) => {
+      fetch: (url: string, options?: { headers?: Record<string, string>; payload?: string; method?: string }) => {
         if (lock.held) throw new Error('UrlFetchApp called while the lock is held');
         if (url === 'https://api.anthropic.com/v1/messages') {
           log.push('claude.request');
@@ -290,7 +293,9 @@ export function makeGoogle() {
         }
         if (url.startsWith('https://script.google.com/')) {
           log.push('webapp.fetch');
-          const a = service.answer(url);
+          const method = (options?.method ?? 'get').toLowerCase();
+          service.requests.push({ url, method, payload: options?.payload ?? '' });
+          const a = service.answer(url, method, options?.payload ?? '');
           return { getResponseCode: () => a.code, getContentText: () => a.text };
         }
         log.push('drive.media');

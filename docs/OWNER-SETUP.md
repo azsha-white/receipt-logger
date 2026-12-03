@@ -37,17 +37,18 @@ This lets the phones reach your Sheet. **Receipt Logger > 3. How to publish** sh
 3. Next to **Select type**, click the gear, then **Web app**.
 4. Set **Execute as** to **Me**, and **Who has access** to **Anyone**. Not "Anyone with Google account": the other person does not sign in to Google.
 5. Click **Deploy**. If Google asks, click **Authorize access** and allow it as in step 2.
-6. Click **Done** and close that tab.
+6. Copy the **Web app URL** it shows (it ends with `/exec`). Missed it? **Deploy > Manage deployments** shows it again.
+7. Click **Done**.
 
 ## 5. Get the phone link
 
 1. Back in the Sheet, click **Receipt Logger > 4. Phone link**.
-2. If it asks for the **Web app URL**: in the Apps Script tab click **Deploy > Manage deployments**, click **Copy** under **Web app URL**, and paste it into the box. It ends with `/exec`.
+2. If it asks for the **Web app URL**, paste the one you copied in step 4 and click **OK**. Lost it? In the Apps Script tab click **Deploy > Manage deployments**, then **Copy** under **Web app URL**.
 3. A box shows your phone link. Click **Copy**.
 4. Send the link to yourself (an email to yourself works) and open it on **your phone**. Put in the passcode. You should see the list of receipts, empty for now.
 5. Send the link to the other person in a private message. Tell them the passcode in person.
 
-If the box says in red that the address "did not answer as the published script", check step 4: **Who has access** must be **Anyone**. Then try the link on your phone anyway.
+The link is shown only once the address has answered like your script. If it says the address "did not answer", check **Deploy > Manage deployments**: **Web app**, **Execute as: Me**, **Who has access: Anyone**. Copy the **Web app URL** from there and paste it.
 
 ## 6. Put it on each phone's Home Screen
 
@@ -100,7 +101,8 @@ To stop, click **Set reader key** again and leave the box empty.
 | Nothing happens after **Allow** | Click the same menu item again. |
 | "Setup stopped and changed nothing" | A tab holds rows it does not know. Nothing was touched. Send the message to the person who sent you this guide. |
 | **Phone link** says to do step 1 or step 2 first | Do that step, then click **4. Phone link** again. |
-| **Phone link** asks for the Web app URL | Do step 4 of this guide, then paste the address as in step 5. |
+| **Phone link** asks for the Web app URL | Paste the Web app URL from step 4. Not published yet? Do step 4 first. |
+| **Phone link** says the address "did not answer" | In the Apps Script tab, **Deploy > Manage deployments** must show **Web app**, **Execute as: Me**, **Who has access: Anyone**. Copy the **Web app URL** there and paste it. |
 | The page says it is not connected to your household's Google Sheet | Open the phone link once more on that phone. |
 | "That passcode is not right" | A typing slip, or the passcode was changed. Try again. |
 | "Too many tries. Please wait" | Wait as long as it says. Phones already in keep working. |

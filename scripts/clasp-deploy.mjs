@@ -34,5 +34,5 @@ const deployed = JSON.parse(clasp(args, { capture: true }));
 
 const url = `https://script.google.com/macros/s/${deployed.deploymentId}/exec`;
 console.log(`\n${existing ? 'Updated' : 'Created'} the web app deployment (version ${deployed.versionNumber}).`);
-console.log('Web app URL (Receipt Logger > 4. Phone link in the Sheet makes the phone link from it; or paste it into src/config.ts):');
+console.log('Web app URL (paste it into Receipt Logger > 4. Phone link in the Sheet if it asks, or into src/config.ts):');
 console.log(`\n  ${url}\n`);

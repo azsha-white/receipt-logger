@@ -66,7 +66,7 @@ Later, when the program changes, run `npm run gas:deploy` again. The URL stays t
 
 ## Part 6. Connect the phones (3 minutes)
 
-In the Sheet click **Receipt Logger → 4. Phone link** and open that link on each phone, as in steps 5 and 6 of [OWNER-SETUP.md](OWNER-SETUP.md). The link is the page address with `#connect=` and your `/exec` URL; the page keeps the URL on that device and shows it as `?connect=` in the address bar, so a bookmark or Home Screen icon keeps it.
+In the Sheet click **Receipt Logger → 4. Phone link** (if it asks, paste the Web app URL from Part 5) and open that link on each phone, as in steps 5 and 6 of [OWNER-SETUP.md](OWNER-SETUP.md). The link is the page address with `#connect=` and your `/exec` URL; the page keeps the URL on that device and shows it as `?connect=` in the address bar, so a bookmark or Home Screen icon keeps it.
 
 Optional, for a page that every device should use without a link: put the URL into `src/config.ts` in place of `PASTE_APPS_SCRIPT_URL_HERE`, keeping the single quotes, and release. A phone link still wins over it. The URL is public by design: without the passcode it gives nothing away. Never put the passcode there.
 
