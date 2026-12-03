@@ -6,6 +6,7 @@ need the owner to redo setup.
 
 ## Unreleased
 
+## v0.2.0 — 2026-12-03
 - One page instead of the M0 checks: the list of receipts, with **Add a receipt** always in reach.
 - Come in with one household passcode, checked by the script. Google sign-in is gone. The owner redoes setup once
   (`docs/SETUP.md`), and no Google Cloud project is needed.
