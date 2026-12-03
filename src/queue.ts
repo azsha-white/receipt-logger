@@ -24,6 +24,9 @@ type Options = {
   send: (w: Waiting) => Promise<boolean>;
   /** A failure that only a person can end (signed out): stop until kick(). */
   isFinal: (err: unknown) => boolean;
+  /** A failure before anything went out that no retry can change (too big): not counted as a try, and not tried again
+   * until the page is opened again. The other photos go on. */
+  cannotSend?: (err: unknown) => boolean;
   onSent: (w: Waiting, saved: boolean) => void;
   onChange: () => void;
   /** Runs fn later; the tests pass their own. */
@@ -37,6 +40,7 @@ export function createQueue(opts: Options) {
   const later = opts.later ?? ((fn, ms) => { setTimeout(fn, ms); });
   let waiting: Waiting[] = [];
   const failed = new Map<string, unknown>();
+  const stuck = new Map<string, unknown>();
   const held = new Set<string>();
   let sending: { w: Waiting; done: Promise<void> } | null = null;
   let running = false;
@@ -46,6 +50,7 @@ export function createQueue(opts: Options) {
   async function drop(photoId: string) {
     waiting = waiting.filter((w) => w.photo_id !== photoId);
     failed.delete(photoId);
+    stuck.delete(photoId);
     await opts.store.remove(photoId).catch(() => {});
   }
 
@@ -59,6 +64,12 @@ export function createQueue(opts: Options) {
       opts.onSent(w, saved);
       return true;
     } catch (err) {
+      if (opts.cannotSend?.(err)) {
+        w.tries--; // it never left this phone
+        await opts.store.put(w).catch(() => {});
+        stuck.set(w.photo_id, err);
+        return true;
+      }
       failed.set(w.photo_id, err);
       return !opts.isFinal(err);
     }
@@ -69,7 +80,7 @@ export function createQueue(opts: Options) {
     running = true;
     let goOn = true;
     while (goOn) {
-      const w = waiting.find((x) => !held.has(x.receipt_id) && !failed.has(x.photo_id));
+      const w = waiting.find((x) => !held.has(x.receipt_id) && !failed.has(x.photo_id) && !stuck.has(x.photo_id));
       if (!w) break;
       const one = sendOne(w);
       sending = { w, done: one.then(() => {}) };
@@ -107,7 +118,7 @@ export function createQueue(opts: Options) {
       void run();
     },
     list: () => waiting as readonly Waiting[],
-    errorOf: (photoId: string) => failed.get(photoId),
+    errorOf: (photoId: string) => failed.get(photoId) ?? stuck.get(photoId),
     /** Stop sending the photos of a receipt, and wait for the one on its way. */
     async hold(receiptId: string) {
       held.add(receiptId);

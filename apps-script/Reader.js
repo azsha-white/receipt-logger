@@ -61,6 +61,7 @@ function actionRead_(p) {
   try {
     var best = null;
     var refused = false;
+    var billed = false;
     var sent = 0;
     try {
       var images = readImages_(start.photos);
@@ -69,6 +70,7 @@ function actionRead_(p) {
         var got = readImagesWith_(key, start, images);
         best = got.best;
         refused = got.refused;
+        billed = got.billed;
       }
     } catch (err) {
       console.error('Reading failed: ' + (err && err.message ? err.message : err));
@@ -80,7 +82,9 @@ function actionRead_(p) {
       var t = openTabs_();
       var found = findReceipt_(t, p.receipt_id);
       if (!found) fail_('NOT_FOUND', 'This receipt was deleted on the other device.');
-      if (refused) giveBackRead_(start.at); // nothing was read, so it does not count against the hour
+      // Nothing was read and nothing was paid for (a refused key, or only error answers such as overloaded, a server
+      // error or a retired model): it does not count against the hour.
+      if (refused || (!best && !billed)) giveBackRead_(start.at);
       var open = !found.receipt.checked_at && found.receipt.revision === start.revision;
       if (open && best) writeReading_(t, found, best, status);
       else if (open && neverFilled(found.receipt, itemsOf_(t, p.receipt_id))) markReading_(t, found, status);
@@ -150,18 +154,21 @@ function readImages_(photos) {
 function readImagesWith_(key, start, images) {
   var best = null;
   var refused = false;
+  var billed = false;
   start.models.some(function (model) {
     var reading = null;
     try {
       reading = askReader_(key, readerRequest_(model, images, start.categories, start.today), start);
+      billed = true; // an answer came back, usable or not
     } catch (err) {
       console.error('Reader ' + model + ': ' + (err && err.message ? err.message : err));
       refused = !!(err && err.refused);
+      if (!(err && err.unbilled)) billed = true;
     }
     best = betterReading(best, reading);
     return refused || (!!reading && readingAddsUp(reading));
   });
-  return { best: best, refused: refused };
+  return { best: best, refused: refused, billed: billed };
 }
 
 /**
@@ -204,6 +211,7 @@ function askReader_(key, request, start) {
   var code = resp.getResponseCode();
   if (code !== 200) {
     var err = new Error('HTTP ' + code);
+    err.unbilled = true; // an error answer reads nothing and costs nothing
     err.refused = keyRefused_(code, resp.getContentText());
     throw err;
   }

@@ -331,8 +331,16 @@ test('M1 a refused key (wrong, revoked, out of credit, spending limit): one call
     g.reader.reply = () => reply;
     assert.equal(read(g, r).error.code, 'READER_FAILED', JSON.stringify(reply));
     assert.equal(g.reader.requests.length, 2);
-    assert.equal(JSON.parse(g.props.get('READS') ?? '[]').length, 1);
+    // Code bug hunt N1: only error answers, so nothing was read or paid for: the hour is given back.
+    assert.equal(JSON.parse(g.props.get('READS') ?? '[]').length, 0, 'given back after ' + reply.code);
   }
+  // An answer that came back but could not be used was paid for, so it counts.
+  const g = ready();
+  const r = id();
+  add(g, r);
+  g.reader.reply = () => ({ code: 200, json: { stop_reason: 'max_tokens', content: [] } });
+  assert.equal(read(g, r).error.code, 'READER_FAILED');
+  assert.equal(JSON.parse(g.props.get('READS') ?? '[]').length, 1);
 });
 
 test('L2 a typed split outside 0..total: kept as typed, counted as the nearest end, the Sheet says Check split', () => {

@@ -11,7 +11,7 @@ import {
   batches, counted, finder, isPreset, netText, owing, partOf, range, rangeText, report, WHEN, type Counted, type Person, type Preset, type Report,
 } from './report.ts';
 import {
-  asDollars, badAmounts, blankItem, dayAdded, doubtfulItem, dropMark, fillFromReading, learnedCount, readBefore, useRead, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, noDateRead, offeredTotal, readBy, readingOf, readStatus,
+  amountProblem, asDollars, badAmounts, blankItem, misreadTotal, dayAdded, doubtfulItem, dropMark, fillFromReading, learnedCount, readBefore, useRead, fixFor, giveItem, hasItems, isBadAmount, kept, moneyOf, needsPayer, noDateRead, offeredTotal, readBy, readingOf, readStatus,
   stillMissing, type Draft, type DraftItem,
 } from './draft.ts';
 import { choice, owesLine, whoseBlock } from './whose.ts';
@@ -54,10 +54,22 @@ function exists(id: string): boolean {
   return id === fresh || ((S.loaded || S.problem !== '') && rows().some((r) => r.id === id));
 }
 
+// What had the focus when the sheet opened, so closing it gives the focus back (bug hunt L-F).
+let opener: { el: HTMLElement; text: string } | null = null;
 function closeSheet() {
+  const was = sheet.open;
   if (sheet.open) sheet.close();
   placeToast();
   sheet.replaceChildren();
+  if (was) focusOpener();
+}
+function focusOpener() {
+  const o = opener;
+  opener = null;
+  if (!o) return;
+  // The page may have been drawn again meanwhile: then the button with the same words, else Add a receipt.
+  const same = o.el.isConnected ? o.el : [...document.querySelectorAll<HTMLElement>('button')].find((b) => !sheet.contains(b) && b.textContent === o.text);
+  (same ?? document.querySelector<HTMLElement>('.addbtn'))?.focus({ preventScroll: true });
 }
 
 function show() {
@@ -82,7 +94,11 @@ function show() {
     at.name === 'saved' && saved ? savedScreen(saved.receipt, saved.unread) : null;
   if (!over) return closeSheet();
   sheet.replaceChildren(h('div', { class: 'dtop' }, button('Close', 'link', close)), over);
-  if (!sheet.open) sheet.showModal();
+  if (!sheet.open) {
+    const a = document.activeElement;
+    opener = a instanceof HTMLElement && a !== document.body && !sheet.contains(a) ? { el: a, text: a.textContent ?? '' } : null;
+    sheet.showModal();
+  }
   placeToast();
   sheet.scrollTop = 0;
   sheet.querySelector('h1')?.focus({ preventScroll: true });
@@ -521,8 +537,16 @@ function readingScreen(id: string): HTMLElement {
   live(done);
   queueMicrotask(done); // not being read (after a reload, say): straight to the form
   const n = photosOf(id).length;
+  // "Kept" only once the photos are in the Sheet's Drive; offline it says what is still on its way (bug hunt L-D).
+  const kept = h('p', { role: 'status' });
+  const say = () => {
+    const unsaved = notSaved(photosOf(id));
+    kept.textContent = unsaved ? unsaved + (unsaved.endsWith('…') ? '' : '.') : n === 1 ? 'Your photo is already kept.' : `Your ${n} photos are already kept.`;
+  };
+  say();
+  live(say);
   return h('div', { class: 'add' }, title('Reading your receipt'), tibia('sniff', 'sniff fade'),
-    h('p', { role: 'status' }, n === 1 ? 'Your photo is already kept.' : `Your ${n} photos are already kept.`),
+    kept,
     h('p', { class: 'quiet' }, 'This takes a few seconds, longer for a long receipt.'),
     button('Stop', 'second', () => go('form', id, true)));
 }
@@ -632,7 +656,7 @@ function formScreen(id: string): HTMLElement {
     extra: field('extra', 'Tax and tip', { inputmode: 'decimal' }),
   };
   const use = button('', 'small', () => {
-    const offer = offeredTotal(d);
+    const offer = offeredTotal(d) ?? misreadTotal(d);
     if (offer === null) return;
     d.total = f.total.input.value = offer;
     touched();
@@ -668,12 +692,15 @@ function formScreen(id: string): HTMLElement {
   const mark = (input: HTMLInputElement, bad: boolean) => { if (bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); };
   const badNote = h('p', { class: 'err' });
   const dateNote = h('small', { class: 'warn full', id: 'datenote' }, 'No date on the receipt, used the day it was added.');
+  const totalWhy = h('small', { class: 'warn full', role: 'status' });
+  const extraWhy = h('small', { class: 'warn full', role: 'status' });
   const missed = h('p', { class: 'warn', role: 'status' });
   const twice = h('div', { role: 'status' });
   const off = h('p', { class: 'warn', role: 'status' });
   let twin = '';
   function hints() {
-    const offer = offeredTotal(d);
+    const misread = misreadTotal(d);
+    const offer = offeredTotal(d) ?? misread;
     useLine.hidden = offer === null;
     if (offer !== null) use.textContent = 'Use ' + asDollars(offer);
     for (const key of ['store', 'date', 'total'] as const) f[key].input.classList.toggle('need', !d[key].trim());
@@ -682,9 +709,15 @@ function formScreen(id: string): HTMLElement {
     const dayIn = !!r && noDateRead(r) && d.date === dayAdded(r);
     // A date put right from a faint print (0 read as 8): marked to check until someone changes it or saves.
     const mendIn = !!r && noDateRead(r) && !!d.date_check && d.date === d.date_check;
-    dateNote.hidden = !dayIn && !mendIn;
-    dateNote.textContent = mendIn ? 'The date was faint on the receipt. Please check it.' : 'No date on the receipt, used the day it was added.';
-    if (dayIn || mendIn) f.date.input.classList.add('need');
+    // A date after today shows in no preset range (bug hunt L-B).
+    const ahead = /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.date > today();
+    dateNote.hidden = !dayIn && !mendIn && !ahead;
+    dateNote.textContent = mendIn ? 'The date was faint on the receipt. Please check it.' : dayIn ? 'No date on the receipt, used the day it was added.' : 'This date is after today. Please check it.';
+    if (dayIn || mendIn || ahead) f.date.input.classList.add('need');
+    totalWhy.textContent = amountProblem(d.total);
+    totalWhy.hidden = !totalWhy.textContent;
+    extraWhy.textContent = amountProblem(d.extra);
+    extraWhy.hidden = !extraWhy.textContent;
     mark(f.total.input, isBadAmount(d.total));
     mark(f.extra.input, isBadAmount(d.extra));
     const bad = badAmounts(d);
@@ -695,7 +728,10 @@ function formScreen(id: string): HTMLElement {
     const { receipt, items, diff } = moneyOf(d);
     const T = receipt.total_cents;
     off.hidden = T === null || !diff || doubtOpen(diff);
-    if (T !== null && diff) {
+    if (T !== null && diff && misread !== null) {
+      off.replaceChildren('The total reads ', h('b', {}, formatMoney(T)), ', but the prices with tax and tip come to ', h('b', {}, asDollars(misread)),
+        '. The total may be misread. Please look at the photo, then tap Use ', asDollars(misread), ' or type the total.');
+    } else if (T !== null && diff) {
       off.replaceChildren(...(items.length
         ? ['The receipt total is ', h('b', {}, formatMoney(T)), ', but the prices here come to ', h('b', {}, formatMoney(T - diff)), `. One of the prices may be wrong. You can save anyway: the ${formatMoney(diff)} left over shows as Not matched.`]
         : [`No items yet. You can save anyway: the whole ${formatMoney(diff)} shows as Not matched.`]));
@@ -711,7 +747,7 @@ function formScreen(id: string): HTMLElement {
     }
     drawLearned();
     itemHints.forEach((fn) => fn());
-    badNote.textContent = bad ? `${bad === 1 ? 'One amount does' : bad + ' amounts do'} not look like money, like 12.50. You can still save.` : '';
+    badNote.textContent = bad ? `${bad === 1 ? 'One amount does' : bad + ' amounts do'} not look like money, like 12.50. You can still save, but ${bad === 1 ? 'it is' : 'they are'} left empty.` : '';
   }
 
   const list = h('ul', { class: 'items' });
@@ -880,10 +916,12 @@ function formScreen(id: string): HTMLElement {
     whose.sync();
   }
 
+  let attempt = 0; // Save taps, so a late "online" never covers a newer message
   const saveButton = button('Save', 'main', async () => {
     // The one thing Save waits for. Prices that do not add up never stop it.
     if (needsPayer(d)) return whose.askPayer();
     saveButton.textContent = 'Saving…';
+    attempt++;
     box.inert = true;
     notice.replaceChildren();
     try {
@@ -899,7 +937,16 @@ function formScreen(id: string): HTMLElement {
         rebase(d);
         keepDraft(d);
         problem('This receipt was deleted on the other phone or computer. What you typed is still here. Tap Save again to keep it as a new receipt.');
-      } else problem(words(err) + ' Nothing you typed is lost.');
+      } else {
+        problem(words(err) + ' Nothing you typed is lost.');
+        // Bug hunt L-E: back online, the old message goes; Save is tapped again by a person, never by itself.
+        if (code === 'NETWORK') {
+          const mine = ++attempt;
+          addEventListener('online', () => {
+            if (mine === attempt && notice.isConnected) notice.replaceChildren(h('p', { class: 'warn', role: 'status' }, 'The connection is back. Tap Save to keep it.'));
+          }, { once: true });
+        }
+      }
     }
     box.inert = false;
     saveButton.textContent = 'Save';
@@ -918,7 +965,7 @@ function formScreen(id: string): HTMLElement {
   box.append(
     title(!before && !photosOf(id).length ? 'Type it in' : !before || !before.checked_at ? (d.read_at ? 'Check it, then save' : 'Fill it in, then save') : stillMissing(before).length ? 'Finish this receipt' : 'Change this receipt'),
     notice, readNote, learnNote, missed, twice, photoBlock(id, true, !before?.checked_at && !d.read_at),
-    h('div', { class: 'fields' }, f.store.label, storeReadAs, f.date.label, dateNote, f.total.label, useLine, f.extra.label),
+    h('div', { class: 'fields' }, f.store.label, storeReadAs, f.date.label, dateNote, f.total.label, totalWhy, useLine, f.extra.label, extraWhy),
     h('h2', { class: 'itemhead' }, 'Items'), off, doubtBox, foldLine, list, addItem, badNote,
     whose.el,
     h('div', { class: 'savebar' }, saveButton),
@@ -1035,7 +1082,7 @@ function savedScreen(r: Receipt, unread: number): HTMLElement {
     !missing.length && s.not_matched ? h('p', { class: 'warn' }, `The prices do not add up yet, so ${formatMoney(s.not_matched)} is Not matched. It says Check prices in the list until they do. The total counts.`) : null,
     missing.join() === 'who paid' ? h('p', { class: 'warn' }, 'Still missing: who paid. It says Who paid? in the list until then, and counts in no Who owes amount.') :
     missing.length ? h('p', { class: 'warn' }, `Still missing: ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')}. It says Needs finishing in the list until then, and counts in no total.`) : null,
-    unread ? h('p', { class: 'warn' }, `${unread === 1 ? 'One amount was' : unread + ' amounts were'} not a number and ${unread === 1 ? 'was' : 'were'} left empty.`) : null,
+    unread ? h('p', { class: 'warn' }, `${unread === 1 ? 'One amount was' : unread + ' amounts were'} not an amount that can be kept (not a number, over $99,999.99 or more than 2 decimals) and ${unread === 1 ? 'was' : 'were'} left empty.`) : null,
     where,
     button('Done', 'main', close), button('Add another', 'second', () => go('add', '', true)),
     button(missing.length || unread ? 'Fill it in now' : 'Change something', 'link', () => go('form', r.receipt_id, true)));

@@ -2,7 +2,7 @@
 import { call, CallError, type ListData, type SavedItem } from './client.ts';
 import { browserStore, createQueue, type Waiting } from './queue.ts';
 import { fromBase64, readyToSend, toBase64 } from './files.ts';
-import { fillFromReading, isBlank, newDraft, readBy, readDraft, readingOf, sameTyping, storeChanged, toSave, withMendedDate, type Draft, type MendedDate } from './draft.ts';
+import { fillFromReading, isBlank, newDraft, readBy, readDraft, readingOf, sameTyping, savedAlready, storeChanged, toSave, withMendedDate, type Draft, type MendedDate } from './draft.ts';
 import { DEFAULT_CATEGORIES, MAX_READ_PHOTOS, newUlid, type PhotoEntry, type Receipt } from './shared/receipts.js';
 import { today } from './dom.ts';
 import { byReceipt, type Open } from './report.ts';
@@ -47,6 +47,7 @@ async function load() {
       receipts: data.receipts, items: data.items, photos: data.photos, paid_back: data.paid_back ?? [], categories: data.categories,
       sheet_url: data.sheet_url ?? '', reader: data.reader, learned: data.learned ?? [], loaded: true, problem: '',
     });
+    dropSavedDrafts();
   } catch (err) {
     S.problem = err instanceof Error ? err.message : String(err);
   }
@@ -67,7 +68,8 @@ function forget(id: string) {
   S.receipts = S.receipts.filter((r) => r.receipt_id !== id);
   S.items = S.items.filter((i) => i.receipt_id !== id);
   S.photos = S.photos.filter((p) => p.receipt_id !== id);
-  S.paid_back = S.paid_back.filter((p) => p.receipt_id !== id);
+  // Its Paid back rows stay, with no receipt: that money changed hands (the script keeps them the same way).
+  S.paid_back = S.paid_back.map((p) => (p.receipt_id === id ? { ...p, receipt_id: '' } : p));
 }
 
 // ---- photos
@@ -80,6 +82,7 @@ export const queue = createQueue({
     return reply.saved;
   },
   isFinal: (err) => err instanceof CallError && err.code === 'SIGN_IN',
+  cannotSend: (err) => err instanceof Error && err.message === 'TOO_BIG',
   onSent(w, saved) {
     if (!saved) return;
     changes++;
@@ -211,6 +214,15 @@ export function keepDraft(d: Draft) {
   else drafts[d.receipt_id] = d;
   writeDrafts();
   announce();
+}
+/** Drafts whose save reached the Sheet though its answer was lost (a reload in between): nothing is left to save. */
+function dropSavedDrafts() {
+  let gone = false;
+  for (const [id, d] of Object.entries(drafts)) {
+    const r = receiptOf(id);
+    if (r && savedAlready(d, r, itemsOf(id))) { delete drafts[id]; gone = true; }
+  }
+  if (gone) writeDrafts();
 }
 export function dropDraft(id: string) {
   delete drafts[id];
@@ -354,25 +366,35 @@ export const hasReplaced = (id: string) => replaced.has(id);
 export async function retake(id: string, files: File[]): Promise<void> {
   const one = photoToRetake(photosOf(id), MAX_READ_PHOTOS);
   const old = one ? [one] : [];
-  const bytes = await Promise.all(old.map((p) => photoBytes(p.photo_id).then(async (b) => ({ bytes: await b.arrayBuffer(), type: b.type }), () => null)));
-  if (!(await addPhotos(id, files))) return;
-  readings.delete(id);
-  replaced.delete(id);
+  // Counted as being read from here on: a "Read" tapped meanwhile waits for this one, and never reads the photo going out.
+  const was = readings.get(id);
+  readings.set(id, { phase: 'reading', text: '', left: 0 });
   announce();
-  // The old photo goes only after the new one has arrived: a receipt whose last photo goes is deleted with it.
-  if (await photosArrived(id)) {
-    const out: { bytes: ArrayBuffer; type: string }[] = [];
-    for (const [i, p] of old.entries()) {
-      const b = bytes[i];
-      if (!b) continue; // its bytes could not be fetched: it stays, so nothing is lost
-      try {
-        await deletePhoto(p);
-        out.push(b);
-      } catch (err) {
-        console.error('The unclear photo could not be taken out', err);
+  let added = 0;
+  try {
+    const bytes = await Promise.all(old.map((p) => photoBytes(p.photo_id).then(async (b) => ({ bytes: await b.arrayBuffer(), type: b.type }), () => null)));
+    added = await addPhotos(id, files);
+    if (!added) return;
+    replaced.delete(id);
+    announce();
+    // The old photo goes only after the new one has arrived: a receipt whose last photo goes is deleted with it.
+    if (await photosArrived(id)) {
+      const out: { bytes: ArrayBuffer; type: string }[] = [];
+      for (const [i, p] of old.entries()) {
+        const b = bytes[i];
+        if (!b) continue; // its bytes could not be fetched: it stays, so nothing is lost
+        try {
+          await deletePhoto(p);
+          out.push(b);
+        } catch (err) {
+          console.error('The unclear photo could not be taken out', err);
+        }
       }
+      if (out.length) replaced.set(id, out);
     }
-    if (out.length) replaced.set(id, out);
+  } finally {
+    if (!added && was) readings.set(id, was);
+    else readings.delete(id);
     announce();
   }
   await readReceipt(id);

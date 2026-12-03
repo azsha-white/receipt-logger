@@ -339,13 +339,16 @@ function actionPaidBackUndo_(p) {
     var at = rowsWhere_(t.paidBack, 'Batch ID', p.batch_id);
     var ids = at.map(function (i) { return readText(t.paidBack.rows[i][1]); });
     deleteRows_(t.paidBack, at);
-    ids.forEach(function (id) { refreshReceipt_(t, id); });
+    ids.forEach(function (id) { if (id) refreshReceipt_(t, id); });
     SpreadsheetApp.flush();
     return { removed: at.length };
   });
 }
 
-/** receipt.delete { receipt_id }: the receipt, its items, paid-back rows and photos (Drive trash). Already gone is fine. */
+/**
+ * receipt.delete { receipt_id }: the receipt, its items and photos (Drive trash). Already gone is fine. Its Paid back
+ * rows stay, with no receipt on them: that money changed hands, so the history line of its batch keeps the amount paid.
+ */
 function actionReceiptDelete_(p) {
   if (!isUlid(p.receipt_id)) fail_('BAD_REQUEST', 'No such receipt.');
   var fileIds = function (t) {
@@ -359,7 +362,12 @@ function actionReceiptDelete_(p) {
   var late = withLock_(function () {
     var t = openTabs_();
     var left = fileIds(t).filter(function (id) { return trashed.indexOf(id) < 0; });
-    [t.paidBack, t.items, t.photos, t.receipts].forEach(function (tab) {
+    var receiptCol = HEADERS[TAB_PAID_BACK].indexOf('Receipt ID');
+    rowsWhere_(t.paidBack, 'Receipt ID', p.receipt_id).forEach(function (i) {
+      t.paidBack.sheet.getRange(i + 2, receiptCol + 1, 1, 1).setValues([['']]);
+      t.paidBack.rows[i][receiptCol] = '';
+    });
+    [t.items, t.photos, t.receipts].forEach(function (tab) {
       deleteRows_(tab, rowsWhere_(tab, 'Receipt ID', p.receipt_id));
     });
     SpreadsheetApp.flush();

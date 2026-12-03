@@ -4,7 +4,7 @@ import { buildEnvelope, isScriptUrl, parseApiResponse } from '../src/api.ts';
 import { fitInside, fromBase64, LONGEST_SIDE, sniffImageFormat } from '../src/files.ts';
 import { APPS_SCRIPT_URL } from '../src/config.ts';
 import {
-  backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, giveItem, isBlank, moneyOf, needsPayer, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
+  amountProblem, savedAlready, backToEven, badAmounts, blankItem, doubtfulItem, draftOf, fillFromReading, fixFor, misreadTotal, giveItem, isBlank, moneyOf, needsPayer, newDraft, offeredTotal, partTooBig, pickPayer, pickWhose,
   dayAdded, noDateRead, withMendedDate, readBy, readingOf, readStatus, sameTyping, stillMissing, toSave, typePart, type Draft,
 } from '../src/draft.ts';
 import { createQueue, type QueueStore, type Waiting } from '../src/queue.ts';
@@ -200,6 +200,47 @@ test('2.5 the doubtful line, its fix, and nothing doubtful once it adds up', () 
   assert.equal(doubtfulItem(readDraft(readItem(1, 2000, true), readItem(2, 3321, true))), null);
 });
 
+test('bug hunt L-A: an amount that cannot be kept says why, next to its box', () => {
+  assert.equal(amountProblem(''), '');
+  assert.equal(amountProblem('12.50'), '');
+  assert.equal(amountProblem('$99,999.99'), '');
+  assert.equal(amountProblem('99999999999'), 'Too large: $99,999.99 at most.');
+  assert.equal(amountProblem('$100,000.00'), 'Too large: $99,999.99 at most.');
+  assert.equal(amountProblem('10.005'), 'Use 2 decimals at most, like 10.05.');
+  assert.equal(amountProblem('ten'), 'Not an amount. Type it like 12.50.');
+});
+
+test('bug hunt L-C: a draft whose save reached the Sheet is done; one typed on after, or another version, is kept', () => {
+  const items = [readItem(1, 2000), readItem(2, 2621)];
+  const saved: Receipt = { ...READ, for: 'Michael', paid_by: 'Sarah', checked_at: 'now', revision: 'rev2' };
+  const d = { ...draftOf(saved, items), sent: ['rev1', 'rev2'] };
+  assert.equal(savedAlready(d, saved, items), true);
+  assert.equal(savedAlready({ ...d, sent: ['rev1'] }, saved, items), false, 'the other phone saved this version');
+  assert.equal(savedAlready({ ...d, store: 'Other' }, saved, items), false, 'typed on after');
+  assert.equal(savedAlready({ ...d, items: [...d.items.slice(0, 1)] }, saved, items), false);
+  assert.equal(savedAlready(d, { ...saved, checked_at: '' }, items), false, 'only a reading so far');
+});
+
+test('bug hunt M2: a total read far too big offers what the items and tax come to, never an item price bigger than all of them', () => {
+  // IHOP b4-014: printed 37.70, read 37170.00; items and tax come to it exactly.
+  const d = readDraft(readItem(1, 2000), readItem(2, 2621, true));
+  assert.equal(moneyOf(d).diff, 0);
+  d.total = '48186.00';
+  assert.equal(misreadTotal(d), '48.86');
+  assert.equal(doubtfulItem(d), null, 'no "Change it to $48,159.79" on an item');
+  d.total = '488.60';
+  assert.equal(misreadTotal(d), '48.86', 'a slipped point too');
+  // Not when the digits are other ones, nor when the total is only a little off: then the unsure line is still the fix.
+  d.total = '99999.00';
+  assert.equal(misreadTotal(d), null);
+  d.total = '55.86';
+  assert.equal(misreadTotal(d), null);
+  assert.equal(doubtfulItem(d), d.items[1]);
+  assert.equal(fixFor(d, d.items[1]!), '33.21');
+  // Typed by hand with no total: "Use $X" as before; nothing read, nothing offered.
+  assert.equal(misreadTotal(newDraft(ID, 'typed', '')), null);
+});
+
 test('2.1 who paid starts as the person whose receipt it is; a split starts empty; a pick stays', () => {
   const d = withTotal('10');
   pickWhose(d, 'Michael');
@@ -325,11 +366,27 @@ function queueWith(store: QueueStore, send: (w: Waiting) => Promise<boolean>) {
   const planned: { fn: () => void; ms: number }[] = [];
   const sent: [string, boolean][] = [];
   const q = createQueue({
-    store, send, isFinal: (e) => e instanceof Error && e.message === 'SIGN_IN', onChange: () => {},
+    store, send, isFinal: (e) => e instanceof Error && e.message === 'SIGN_IN', cannotSend: (e) => e instanceof Error && e.message === 'TOO_BIG', onChange: () => {},
     onSent: (w, saved) => { sent.push([w.photo_id, saved]); }, later: (fn, ms) => { planned.push({ fn, ms }); },
   });
   return { q, planned, sent };
 }
+
+test('code bug hunt N2: a photo too big to send is not tried again, not counted as sent, and the others go on', async () => {
+  const store = memory();
+  const tried: string[] = [];
+  const { q, planned, sent } = queueWith(store, async (w) => { tried.push(w.photo_id); if (w.photo_id === 'p1') throw new Error('TOO_BIG'); return true; });
+  await q.add(photo(1));
+  await q.add(photo(2));
+  await settle();
+  assert.deepEqual(sent, [['p2', true]]);
+  assert.equal(planned.length, 0, 'no retry planned for it');
+  q.kick();
+  await settle();
+  assert.deepEqual(tried, ['p1', 'p2']);
+  assert.equal(q.list().find((w) => w.photo_id === 'p1')!.tries, 0, 'deleting it needs no call to the script');
+  assert.equal((q.errorOf('p1') as Error).message, 'TOO_BIG');
+});
 
 test('1.5 a photo is kept on the device before it is sent, and dropped only once the script has it', async () => {
   const store = memory();

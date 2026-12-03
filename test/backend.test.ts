@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { makeGoogle, type FakeGoogle } from '../dev/fake-google.ts';
 import { newUlid, type Item } from '../src/shared/receipts.js';
-import { byReceipt, owing } from '../src/report.ts';
+import { batches, byReceipt, owing, type PaidBackRow } from '../src/report.ts';
 
 const PASS = 'teapot lantern otter quilt';
 const NONCE = 'ab'.repeat(32);
@@ -382,7 +382,8 @@ test('deleting one receipt leaves the rows of the others alone', () => {
   g.call(g.session, 'receipt.delete', { receipt_id: saved[1].receipt.receipt_id });
   assert.deepEqual(col(g, 'Receipts', 'Store'), ['Store 1', 'Store 3']);
   assert.deepEqual((col(g, 'Items', 'Description') as string[]).sort(), ['a1', 'a3', 'b1', 'b3']);
-  assert.equal(data(g, 'Paid back').length, 0);
+  // Its Paid back row stays, with no receipt on it (bug hunt L7): that money changed hands.
+  assert.deepEqual(data(g, 'Paid back').map((r) => [r[0], r[1], r[2]]), [['B1', '', 5]]);
   // Saving again replaces that receipt's items only.
   g.call(g.session, 'receipt.save', save(receipt({ receipt_id: saved[0].receipt.receipt_id }), [item('only', 5)], saved[0].revision));
   assert.deepEqual((col(g, 'Items', 'Description') as string[]).sort(), ['a3', 'b3', 'only']);
@@ -624,7 +625,7 @@ test('3.3 deleting receipts: an unpaid one takes exactly its amount; a paid-back
   assert.equal(owes(g, g.session).net, 500);
   g.call(g.session, 'receipt.delete', { receipt_id: c.receipt.receipt_id });
   assert.equal(owes(g, g.session).net, 500, 'paid back already: no change');
-  assert.equal(data(g, 'Paid back').length, 0, 'its paid-back row went with it');
+  assert.deepEqual(data(g, 'Paid back').map((r) => r[1]), [''], 'its paid-back row stays, with no receipt on it');
   g.call(g.session, 'receipt.delete', { receipt_id: b.receipt.receipt_id });
   assert.equal(owes(g, g.session).net, 900, 'unpaid: exactly its 400 left');
 });
@@ -651,9 +652,28 @@ test('3.3 Undo of a batch whose receipt was deleted removes the rest and skips i
   g.call(g.session, 'receipt.save', b);
   const { batch_id } = markBack(g, g.session);
   g.call(g.session, 'receipt.delete', { receipt_id: a.receipt.receipt_id });
-  assert.deepEqual(g.call(g.session, 'paid_back.undo', { batch_id }).data, { removed: 1 });
+  assert.deepEqual(g.call(g.session, 'paid_back.undo', { batch_id }).data, { removed: 2 });
   const O = owes(g, g.session);
   assert.deepEqual([O.net, O.open.length], [400, 1]);
+  assert.equal(data(g, 'Paid back').length, 0);
+});
+
+test('bug hunt L7: deleting a paid-back receipt leaves "Paid back" of its batch at what changed hands', () => {
+  const g = ready();
+  const a = finished({ total_cents: 4664, for: 'Michael', paid_by: 'Sarah' }); // Michael owes 46.64
+  const b = finished({ total_cents: 2500, for: 'Sarah', paid_by: 'Michael' }); // Sarah owes 25.00
+  g.call(g.session, 'receipt.save', a);
+  g.call(g.session, 'receipt.save', b);
+  assert.equal(owes(g, g.session).net, 2164);
+  markBack(g, g.session);
+  const history = () => batches(owes(g, g.session).paid_back as PaidBackRow[]).map((x) => x.net);
+  assert.deepEqual(history(), [2164]);
+  g.call(g.session, 'receipt.delete', { receipt_id: b.receipt.receipt_id });
+  assert.deepEqual(history(), [2164], 'not 46.64: only 21.64 was paid');
+  assert.equal(owes(g, g.session).net, 0);
+  // A receipt made again with that id (a queued photo, say) does not pick up the old payment.
+  g.call(g.session, 'receipt.save', b);
+  assert.equal(owes(g, g.session).net, -2500);
 });
 
 test('3.4 two devices tap Yes, paid back together: one wins, the other is told and nothing is counted twice', () => {

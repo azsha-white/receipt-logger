@@ -110,14 +110,47 @@ export const toSave = (d: Draft): { receipt: ReceiptInput; items: Item[] } => ({
 });
 
 export const isBadAmount = (text: string) => text.trim() !== '' && parseMoney(text) === null;
+/** Why a typed amount cannot be kept, or '' when it can (blank is fine). Bug hunt L-A: said next to the box. */
+export function amountProblem(text: string): string {
+  if (!isBadAmount(text)) return '';
+  const m = /^-?(\d*)(?:\.(\d*))?-?$/.exec(text.replace(/[\s$,]/g, '').replace(/−/g, '-'));
+  if (m && m[1]!.length > 5) return 'Too large: $99,999.99 at most.';
+  if (m && (m[2] ?? '').length > 2) return 'Use 2 decimals at most, like 10.05.';
+  return 'Not an amount. Type it like 12.50.';
+}
 /** Amounts that cannot be saved because they are not money. */
 export const badAmounts = (d: Draft) => [d.total, d.extra, ...kept(d).map((i) => i.amount)].filter(isBadAmount).length;
+
+/**
+ * True when the Sheet already has this typing, saved by this form (bug hunt L-C: a reload just after Save, before its
+ * answer came, kept the draft). Anything typed after, or a version from elsewhere, keeps it.
+ */
+export function savedAlready(d: Draft, r: Receipt, items: readonly Item[]): boolean {
+  if (!r.checked_at || !d.sent.includes(r.revision)) return false;
+  const body = toSave(d);
+  const keys = ['date', 'store', 'total_cents', 'extra_cents', 'for', 'paid_by', 'split_how', 'michael_cents'] as const;
+  const line = (i: Item) => JSON.stringify([i.description, i.amount_cents, i.qty, i.category, i.for]);
+  return keys.every((k) => body.receipt[k] === r[k]) && body.items.map(line).join('\n') === items.map(line).join('\n');
+}
 
 /** What "Use $X" fills in: only while the total is empty and an item has a price. */
 export function offeredTotal(d: Draft): string | null {
   if (d.total.trim()) return null;
   const cents = suggestedTotal(kept(d).map(asItem), parseMoney(d.extra));
   return cents === null ? null : plainMoney(cents);
+}
+/**
+ * A total read far too big: ten times or more what the items, tax and tip come to, with their digits in it in order
+ * (37.70 read as 37170.00). Then what they come to is offered as the total, and no item is offered a fix.
+ */
+export function misreadTotal(d: Draft): string | null {
+  const T = parseMoney(d.total);
+  const sum = suggestedTotal(kept(d).map(asItem), parseMoney(d.extra));
+  if (T === null || sum === null || sum <= 0 || T < sum * 10) return null;
+  const digits = (c: number) => String(c);
+  let at = 0;
+  for (const ch of digits(T)) if (ch === digits(sum)[at]) at++;
+  return at === digits(sum).length ? plainMoney(sum) : null;
 }
 export const asDollars = (plain: string) => formatMoney(parseMoney(plain) ?? 0);
 
@@ -249,6 +282,7 @@ export const hasItems = (d: Draft) => kept(d).some((i) => i.description.trim() |
 
 /** The line a misreading is most likely in, when there is exactly one. */
 export function doubtfulItem(d: Draft): DraftItem | null {
+  if (misreadTotal(d) !== null) return null;
   const rows = kept(d);
   const fix = suggestedFix(rows.map(asItem), moneyOf(d).diff);
   return fix ? rows[fix.index]! : null;
