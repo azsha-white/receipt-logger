@@ -278,11 +278,17 @@ function answersLikeUs_(url) {
 var UNCHECKED_NOTE = 'Could not check this address from the Sheet. Open the link on your phone; if it says not connected, ' +
   'check Deploy > Manage deployments: Who has access must be Anyone.';
 
+/** 1 while the kept WEB_APP_URL is one the owner pasted and the Sheet could not check. Such an address is trusted. */
+var PROP_WEB_APP_URL_PASTED = 'WEB_APP_URL_PASTED';
+
 /**
  * Shows the phone link with a Copy button. Says which step is missing if one is. An address the script found itself
- * (kept, or Google's) gives a link only if it answered like this script. When none does, it asks for the Web app URL.
- * A pasted address of the right shape is kept and shown even if the check fails, with UNCHECKED_NOTE: a fetch from the
- * script to its own /exec is not proven to work, and the owner copied it from Manage deployments.
+ * (Google's, or a kept one that was checked) gives a link only if it answers like this script. When none does, it asks
+ * for the Web app URL. A pasted address of the right shape is kept and shown even if the check fails, with
+ * UNCHECKED_NOTE and the WEB_APP_URL_PASTED mark: a fetch from the script to its own /exec is not proven to work, and
+ * the owner copied it from Manage deployments. A marked address is shown again on later runs without asking (with the
+ * note while the check fails); the dialog's "Use another address" forgets it. Any address that passes the check, pasted
+ * or Google's, clears the mark.
  */
 function menuPhoneLink() {
   var ui = SpreadsheetApp.getUi();
@@ -299,10 +305,15 @@ function menuPhoneLink() {
   for (var i = 0; i < tried.length && !url; i++) {
     if (answersLikeUs_(tried[i])) url = tried[i];
   }
+  var note = '';
+  var kept = readText(readProp_(PROP_WEB_APP_URL, '')).trim();
+  if (!url && isScriptUrl(kept) && readProp_(PROP_WEB_APP_URL_PASTED, 0) === 1) {
+    url = kept;
+    note = UNCHECKED_NOTE;
+  }
   var problem = tried.length
     ? 'The address this Sheet knows did not answer as the published script, so there is no link yet.'
     : '';
-  var note = '';
   while (!url) {
     var answer = ui.prompt('Phone link',
       (problem ? problem + '\n\n' : '') + 'Paste the Web app URL. ' + WEB_APP_URL_CLICKS + '\n\n' +
@@ -316,16 +327,28 @@ function menuPhoneLink() {
       if (tried.indexOf(pasted) >= 0 || !answersLikeUs_(pasted)) note = UNCHECKED_NOTE;
     }
   }
-  if (readProp_(PROP_WEB_APP_URL, '') !== url) writeProp_(PROP_WEB_APP_URL, url);
-  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url), note)).setWidth(480).setHeight(note ? 360 : 300);
+  if (kept !== url) writeProp_(PROP_WEB_APP_URL, url);
+  if (note) writeProp_(PROP_WEB_APP_URL_PASTED, 1);
+  else PropertiesService.getScriptProperties().deleteProperty(PROP_WEB_APP_URL_PASTED);
+  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url), note)).setWidth(480).setHeight(note ? 400 : 300);
   ui.showModalDialog(html, 'Phone link');
+}
+
+/** The dialog's "Use another address": forgets the kept address, so the next Phone link asks for one. */
+function phoneLinkForgetAddress() {
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty(PROP_WEB_APP_URL);
+  props.deleteProperty(PROP_WEB_APP_URL_PASTED);
 }
 
 function escapeHtml_(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** The dialog: the link, a Copy button, and what to do with it. note: one calm line above the link, or ''. */
+/**
+ * The dialog: the link, a Copy button, and what to do with it. note: one calm line above the link, or ''. With a note,
+ * a "Use another address" button forgets the kept address (phoneLinkForgetAddress), in case the pasted one was wrong.
+ */
 function phoneLinkHtml_(link, note) {
   return '<div style="font:14px/1.45 Arial,sans-serif;color:#202124">' +
     (note ? '<p>' + escapeHtml_(note) + '</p>' : '') +
@@ -334,6 +357,7 @@ function phoneLinkHtml_(link, note) {
     '<input id="link" readonly value="' + escapeHtml_(link) + '" style="width:100%;box-sizing:border-box;padding:8px;font-size:13px" onclick="this.select()">' +
     '<p><button id="copy" style="padding:8px 18px;font-size:14px">Copy</button> <span id="said" role="status"></span></p>' +
     '<p style="color:#5f6368">On an iPhone: open the link in Safari first, then Share > Add to Home Screen.</p>' +
+    (note ? '<p><button id="other" style="padding:6px 12px">Use another address</button> <span id="gone" role="status"></span></p>' : '') +
     '<script>(function () {' +
     'var box = document.getElementById("link"), said = document.getElementById("said");' +
     'document.getElementById("copy").onclick = function () {' +
@@ -341,6 +365,12 @@ function phoneLinkHtml_(link, note) {
     'if (ok) { said.textContent = "Copied."; return; }' +
     'if (navigator.clipboard) navigator.clipboard.writeText(box.value).then(function () { said.textContent = "Copied."; }, function () { said.textContent = "Press Ctrl+C to copy."; });' +
     'else said.textContent = "Press Ctrl+C to copy.";' +
+    '};' +
+    'var other = document.getElementById("other");' +
+    'if (other) other.onclick = function () {' +
+    'other.disabled = true;' +
+    'google.script.run.withSuccessHandler(function () { document.getElementById("gone").textContent = "Forgotten. Close this box and click Receipt Logger > 4. Phone link again."; })' +
+    '.withFailureHandler(function () { other.disabled = false; }).phoneLinkForgetAddress();' +
     '};' +
     '})();</script></div>';
 }

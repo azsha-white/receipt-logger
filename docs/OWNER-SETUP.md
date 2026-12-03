@@ -48,7 +48,7 @@ This lets the phones reach your Sheet. **Receipt Logger > 3. How to publish** sh
 4. Send the link to yourself (an email to yourself works) and open it on **your phone**. Put in the passcode. You should see the list of receipts, empty for now.
 5. Send the link to the other person in a private message. Tell them the passcode in person.
 
-If it says the address "did not answer", copy the **Web app URL** from **Deploy > Manage deployments** and paste it. If the link box says it "could not check this address", open the link on your phone anyway; if the page says it is not connected, **Who has access** must be **Anyone**.
+If it says the address "did not answer", copy the **Web app URL** from **Deploy > Manage deployments** and paste it. If the link box says it "could not check this address", open the link on your phone anyway; if the page says it is not connected, **Who has access** must be **Anyone**. To paste a different address, click **Use another address** in that box, then **4. Phone link** again.
 
 ## 6. Put it on each phone's Home Screen
 

@@ -184,7 +184,9 @@ test('Phone link: Google\'s address is dead (seen on a real copy), so it asks fo
   assert.equal(shownLink(g), phoneLink(EXEC));
 });
 
-test('Phone link: a pasted address of the right shape that the Sheet cannot check is kept and shown, with one calm line', () => {
+const pastedMark = (g: FakeGoogle) => g.props.get('WEB_APP_URL_PASTED') ?? null;
+
+test('Phone link: a pasted address of the right shape that the Sheet cannot check is kept, marked and shown, with one calm line', () => {
   const g = ownerCopy();
   g.service.url = DEAD;
   g.service.deployedAt = EXEC; // the pasted OTHER does not answer the fetch, as if a fetch to its own /exec never works
@@ -193,14 +195,77 @@ test('Phone link: a pasted address of the right shape that the Sheet cannot chec
   assert.equal(g.ui.prompts.length, 1);
   assert.equal(shownLink(g), phoneLink(OTHER));
   assert.match(g.ui.dialogs.at(-1)!.html, NOTE);
+  assert.match(g.ui.dialogs.at(-1)!.html, /<button id="other"[^>]*>Use another address<\/button>/);
   assert.equal(kept(g), OTHER);
+  assert.equal(pastedMark(g), '1');
   assert.ok(g.service.requests.some((r) => r.url === OTHER), 'it did try to check it');
-  // What the script found itself stays strict: next time the kept address is checked again, and asked for when it fails.
-  g.ui.answers = [null];
+});
+
+test('Phone link: a marked pasted address is trusted on later runs, shown with the calm line and not asked for again', () => {
+  const g = ownerCopy();
+  g.service.url = DEAD;
+  g.service.deployedAt = EXEC;
+  g.ui.answers = [OTHER];
+  g.gas.menuPhoneLink();
+  for (let run = 0; run < 2; run++) {
+    g.gas.menuPhoneLink();
+    assert.equal(g.ui.prompts.length, 1, 'nothing asked again');
+    assert.equal(shownLink(g), phoneLink(OTHER));
+    assert.match(g.ui.dialogs.at(-1)!.html, NOTE);
+    assert.equal(kept(g), OTHER);
+    assert.equal(pastedMark(g), '1');
+  }
+});
+
+test('Phone link: "Use another address" forgets a trusted address; a new paste that passes clears the mark', () => {
+  const g = ownerCopy();
+  g.service.url = DEAD;
+  g.service.deployedAt = EXEC;
+  g.ui.answers = [OTHER];
+  g.gas.menuPhoneLink();
+  assert.match(g.ui.dialogs.at(-1)!.html, /google\.script\.run[^<]*\.phoneLinkForgetAddress\(\)/);
+  g.gas.phoneLinkForgetAddress();
+  assert.deepEqual([kept(g), pastedMark(g)], [null, null]);
+  g.ui.answers = [EXEC];
   g.gas.menuPhoneLink();
   assert.equal(g.ui.prompts.length, 2);
-  assert.match(g.ui.prompts[1]!, /did not answer as the published script, so there is no link yet/);
-  assert.equal(g.ui.dialogs.length, 1);
+  assert.equal(shownLink(g), phoneLink(EXEC));
+  assert.doesNotMatch(g.ui.dialogs.at(-1)!.html, NOTE);
+  assert.doesNotMatch(g.ui.dialogs.at(-1)!.html, /Use another address/);
+  assert.deepEqual([kept(g), pastedMark(g)], [EXEC, null]);
+  // Checked, not marked: if it stops answering, it is asked for again.
+  g.service.deployedAt = '';
+  g.ui.answers = [null];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 3);
+  assert.match(g.ui.prompts[2]!, /did not answer as the published script/);
+});
+
+test('Phone link: the mark goes when Google gives a different address that passes, or the trusted one starts to answer', () => {
+  // Google's address, different from the trusted paste, answers: it replaces the paste and the mark goes.
+  const g = ownerCopy();
+  g.service.url = DEAD;
+  g.service.deployedAt = EXEC;
+  g.ui.answers = [OTHER];
+  g.gas.menuPhoneLink();
+  g.service.url = EXEC;
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 1);
+  assert.equal(shownLink(g), phoneLink(EXEC));
+  assert.doesNotMatch(g.ui.dialogs.at(-1)!.html, NOTE);
+  assert.deepEqual([kept(g), pastedMark(g)], [EXEC, null]);
+
+  // The trusted paste itself starts to answer: no note, no mark.
+  const h = ownerCopy();
+  h.service.deployedAt = EXEC;
+  h.ui.answers = [OTHER];
+  h.gas.menuPhoneLink();
+  assert.equal(pastedMark(h), '1');
+  h.service.deployedAt = OTHER;
+  h.gas.menuPhoneLink();
+  assert.equal(shownLink(h), phoneLink(OTHER));
+  assert.doesNotMatch(h.ui.dialogs.at(-1)!.html, NOTE);
+  assert.equal(pastedMark(h), null);
 });
 
 test('Phone link: a wrongly shaped or test address is refused and not kept; a checked one has no note', () => {
