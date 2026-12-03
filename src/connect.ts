@@ -35,9 +35,21 @@ function keep(store: Store | null, url: string) {
   try { store?.setItem(CONNECT_KEY, url); } catch { /* storage is blocked: the address still carries it */ }
 }
 
+/** Something of a household's was kept here besides the script address: a session, typing, the view. */
+function holdsHousehold(store: Store | null): boolean {
+  try {
+    if (!store) return false;
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k && k.startsWith(PREFIX) && k !== CONNECT_KEY) return true;
+    }
+  } catch { /* storage is blocked: nothing was kept */ }
+  return false;
+}
+
 /**
- * Work out the script for this visit. `askSwitch` is called only when a link names a different script than the one this
- * device already uses; it says whether to switch.
+ * Work out the script for this visit. `askSwitch` is called only when a link (or a ?connect= address) names a different
+ * script than the one this device already uses, kept or from src/config.ts; it says whether to switch.
  */
 export function connect(href: string, store: Store | null, config: string, askSwitch: () => boolean): Connection {
   const at = new URL(href);
@@ -45,29 +57,28 @@ export function connect(href: string, store: Store | null, config: string, askSw
   const inAddress = (at.searchParams.get('connect') ?? '').trim();
   const kept = read(store).trim();
   const stored = isScriptUrl(kept) ? kept : '';
+  const configured = isScriptUrl(config) ? config.trim() : '';
+  // The script this device uses now. A ?connect= address does not move a device that kept one (a link does, if asked).
+  const current = stored || configured;
+  const offered = hashed !== null && isScriptUrl(hashed) ? hashed : !stored && isScriptUrl(inAddress) ? inAddress : '';
 
   let url = '';
   let from: Connection['from'] = 'none';
   let switched = false;
-  if (hashed !== null && isScriptUrl(hashed)) {
-    if (stored && stored !== hashed && !askSwitch()) {
-      url = stored;
-      from = 'device';
-    } else {
-      switched = stored !== '' && stored !== hashed;
-      url = hashed;
-      from = 'link';
-      keep(store, url);
-    }
+  if (offered && current && offered !== current && !askSwitch()) {
+    url = current;
+    from = stored ? 'device' : 'config';
+  } else if (offered) {
+    // Whatever belonged to another household, or to one this device can no longer name, must not reach this script.
+    switched = offered !== current && (current !== '' || kept !== '' || holdsHousehold(store));
+    url = offered;
+    from = offered === hashed ? 'link' : 'address';
+    keep(store, url);
   } else if (stored) {
     url = stored;
     from = 'device';
-  } else if (isScriptUrl(inAddress)) {
-    url = inAddress;
-    from = 'address';
-    keep(store, url);
-  } else if (isScriptUrl(config)) {
-    url = config.trim();
+  } else if (configured) {
+    url = configured;
     from = 'config';
   }
 

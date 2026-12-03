@@ -148,7 +148,10 @@ export function makeGoogle() {
   const dayShown = (d: Date) => dayIn(d, zones.script);
 
   const sheets = [fakeSheet('Sheet1', log, hooks, makeDate, dayShown)];
+  /** The spreadsheet's id. A test makes "a copy" by changing it: tabs and script properties stay, as they may in a copy. */
+  const sheetFile = { id: 'FAKE-sheet-original' };
   const ss = {
+    getId: () => sheetFile.id,
     getSheetByName: (n: string) => sheets.find((s) => s.name === n) ?? null,
     insertSheet: (n: string) => { const s = fakeSheet(n, log, hooks, makeDate, dayShown); sheets.push(s); return s; },
     getSheets: () => sheets,
@@ -312,7 +315,7 @@ export function makeGoogle() {
     if (!s) throw new Error('No tab ' + n);
     return s;
   };
-  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, service, zones, makeDate, postText, call };
+  return { gas, ctx, ss, sheetFile, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, service, zones, makeDate, postText, call };
 }
 
 export type FakeGoogle = ReturnType<typeof makeGoogle>;

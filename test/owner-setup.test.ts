@@ -60,7 +60,7 @@ test('a copy that came with a passcode, devices or a key loses them at Set up; a
   g.gas.setReaderKey_('not-a-real-key-template');
   g.props.set('WEB_APP_URL', JSON.stringify('https://script.google.com/macros/s/FAKE-template/exec'));
   g.gas.menuSetup();
-  assert.deepEqual([...g.props.keys()], []);
+  assert.deepEqual([...g.props.keys()], ['SHEET_ID']);
   assert.match(g.ui.alerts.at(-1)!, /Cleared a passcode, devices or reader key that came with the copy/);
   assert.equal(signIn(g, 'somebody else knows this').error.code, 'WRONG_PASSCODE');
 
@@ -69,6 +69,48 @@ test('a copy that came with a passcode, devices or a key loses them at Set up; a
   g.gas.menuSetup();
   assert.equal(signIn(g).ok, true);
   assert.doesNotMatch(g.ui.alerts.at(-1)!, /Cleared/);
+});
+
+test('Round 13 L26: a copy of a Sheet that was set up loses the passcode, devices and key at Set up; the owner\'s re-run keeps them', () => {
+  // The template, wrongly set up and given a passcode, a key and an address, then copied: tabs and properties came along.
+  const g = quick();
+  g.gas.menuSetup();
+  assert.equal(g.gas.setPasscode_('the template passcode'), '');
+  g.gas.setReaderKey_('not-a-real-key-template');
+  g.props.set('WEB_APP_URL', JSON.stringify('https://script.google.com/macros/s/FAKE-template/exec'));
+  g.sheetFile.id = 'FAKE-sheet-copy';
+  g.service.url = null;
+
+  // Before Set up in the copy, the later steps send the owner back to step 1 and change nothing.
+  const before = [...g.props.entries()];
+  g.gas.menuSetPasscode();
+  assert.match(g.ui.alerts.at(-1)!, /Do step 1 first/);
+  g.gas.menuSetReaderKey();
+  assert.match(g.ui.alerts.at(-1)!, /Do step 1 first/);
+  g.gas.menuPhoneLink();
+  assert.match(g.ui.alerts.at(-1)!, /Do step 1 first/);
+  assert.deepEqual([g.ui.prompts.length, g.ui.dialogs.length], [0, 0]);
+  assert.deepEqual([...g.props.entries()], before);
+
+  g.gas.menuSetup();
+  assert.match(g.ui.alerts.at(-1)!, /Cleared a passcode, devices or reader key that came with the copy/);
+  assert.deepEqual([...g.props.keys()], ['SHEET_ID']);
+  assert.equal(signIn(g, 'the template passcode').error.code, 'WRONG_PASSCODE');
+
+  // The copy's owner sets their own, and Set up run again keeps it.
+  assert.equal(g.gas.setPasscode_(PASS), '');
+  g.gas.menuSetup();
+  assert.doesNotMatch(g.ui.alerts.at(-1)!, /Cleared/);
+  assert.equal(signIn(g).ok, true);
+});
+
+test('Round 13 L26: a Sheet set up before the Sheet id was kept keeps its passcode when Set up runs again', () => {
+  const g = ownerCopy();
+  g.props.delete('SHEET_ID'); // as set up by an earlier version
+  g.gas.menuSetup();
+  assert.doesNotMatch(g.ui.alerts.at(-1)!, /Cleared/);
+  assert.equal(signIn(g).ok, true);
+  assert.equal(JSON.parse(g.props.get('SHEET_ID')!), 'FAKE-sheet-original');
 });
 
 test('How to publish lists the clicks: Web app, Execute as Me, Who has access Anyone, then Phone link', () => {

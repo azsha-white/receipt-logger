@@ -17,9 +17,12 @@ function setup() {
     throw new Error('Setup stopped and changed nothing. ' + problems.join(' '));
   }
 
-  // 2. A Sheet with no Receipts tab holds no household yet. Any passcode, devices or key in the script came with a copy
-  //    of someone else's Sheet (the template, say), so they go before this household starts.
-  if (plans[TAB_RECEIPTS] === 'create') forgetCopiedSecrets_(log);
+  // 2. A passcode, devices or key that came with a copy of someone else's Sheet (the template, say) go before this
+  //    household starts. A copy is a Sheet whose id is not the one Set up last ran in. A Sheet set up before that id
+  //    was kept has none: only one with no Receipts tab yet is treated as new, so a re-run never drops a real passcode.
+  var madeFor = readProp_(PROP_SHEET_ID, '');
+  if (madeFor ? madeFor !== ss.getId() : plans[TAB_RECEIPTS] === 'create') forgetCopiedSecrets_(log);
+  if (readProp_(PROP_SHEET_ID, '') !== ss.getId()) writeProp_(PROP_SHEET_ID, ss.getId());
 
   // 3. Tabs.
   Object.keys(HEADERS).forEach(function (name) {
@@ -57,7 +60,7 @@ function setup() {
   return log.join('\n');
 }
 
-/** Clears every script property and the cached device list. Only for a Sheet with no household in it yet. */
+/** Clears every script property and the cached device list. Only for a copy, or a Sheet with no household in it yet. */
 function forgetCopiedSecrets_(log) {
   var props = PropertiesService.getScriptProperties();
   if (!props.getKeys().length) return;
@@ -156,6 +159,7 @@ function menuSetup() {
 
 /** Typed into a prompt, never into a cell. Setting a new one signs every phone and computer out. */
 function menuSetPasscode() {
+  if (!setUpHere_()) return;
   var ui = SpreadsheetApp.getUi();
   var random = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid(), Utilities.Charset.UTF_8);
   var problem = '';
@@ -174,6 +178,7 @@ function menuSetPasscode() {
 
 /** The Claude key, typed into a prompt and kept in Script Properties: never in a cell, never on the page. */
 function menuSetReaderKey() {
+  if (!setUpHere_()) return;
   var ui = SpreadsheetApp.getUi();
   var problem = '';
   for (;;) {
@@ -192,6 +197,21 @@ function menuSetReaderKey() {
 // ---- publishing, and the phone link
 
 var PROP_WEB_APP_URL = 'WEB_APP_URL';
+/** The id of the spreadsheet Set up last ran in. Another id means this script came with a copy of someone's Sheet. */
+var PROP_SHEET_ID = 'SHEET_ID';
+
+/** True when this script came with a copy and Set up has not run in the copy yet (see setup step 2). */
+function copiedNotSetUp_() {
+  var madeFor = readProp_(PROP_SHEET_ID, '');
+  return madeFor !== '' && madeFor !== spreadsheet_().getId();
+}
+
+/** For the menu steps after Set up: false, with a box saying so, while a copy still holds what came with it. */
+function setUpHere_() {
+  if (!copiedNotSetUp_()) return true;
+  SpreadsheetApp.getUi().alert('Do step 1 first: Receipt Logger > 1. Set up.');
+  return false;
+}
 
 /** The clicks that publish the script as the web app. Google keeps them in the editor, so the menu can only list them. */
 var PUBLISH_STEPS = [
@@ -249,7 +269,7 @@ function checkWebApp_(url) {
 /** Shows the phone link with a Copy button. Says which step is missing if one is. */
 function menuPhoneLink() {
   var ui = SpreadsheetApp.getUi();
-  if (!spreadsheet_().getSheetByName(TAB_RECEIPTS)) {
+  if (!spreadsheet_().getSheetByName(TAB_RECEIPTS) || copiedNotSetUp_()) {
     ui.alert('Do step 1 first: Receipt Logger > 1. Set up.');
     return;
   }

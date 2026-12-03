@@ -14,6 +14,7 @@ Sarah and Michael set up alone from a link and `docs/OWNER-SETUP.md`: copy the t
 - `Setup.js`: numbered menu; `menuPhoneLink` checks Receipts tab, passcode, then the address: `getService().getUrl()` if it is an /exec, else the `WEB_APP_URL` property, else a prompt to paste it. It fetches the address and warns (does not block) unless it answers SIGN_IN. `setup` clears all script properties when it creates the Receipts tab (a copy may carry the template's).
 - `scripts/template.mjs` (`npm run template`): clasp `--project .clasp.template.json`; ids stay out of git.
 - `scripts/release.mjs`: shell only for npm on Windows; git gets its arguments untouched. `--no-push`.
+- Gate round 13 fixes. M1: the script in use is the kept one, else config's. A link, or a ?connect= address, to another script asks first, and a switch drops the session, drafts and photos. A link on a device with an unreadable address, or with a session but no address, drops them without asking. L26: Set up keeps `SHEET_ID` (the spreadsheet it ran in). Another id means a copy, so it clears the copied passcode, devices and key even when the copy came with tabs. Until then, Set passcode, Set reader key and Phone link say "Do step 1 first". A Sheet with no `SHEET_ID` (set up earlier) is cleared only when its Receipts tab is new, so a re-run never drops a real passcode.
 
 **Gotchas**
 - Owners who copied the template get no Apps Script updates; only a new copy or pasting code would bring one.

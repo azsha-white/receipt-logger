@@ -105,7 +105,58 @@ test('src/config.ts comes last, for developers, and never goes into the address'
   assert.deepEqual(connect(PAGE, new FakeStore(), PLACEHOLDER, never), { url: '', from: 'none', address: null, switched: false });
   assert.deepEqual(connect(PAGE, new FakeStore(), B, never), { url: B, from: 'config', address: null, switched: false });
   assert.equal(connect(PAGE, new FakeStore({ [CONNECT_KEY]: A }), B, never).url, A);
-  assert.equal(connect(phoneLink(A), new FakeStore(), B, never).url, A);
+  // A link to another script than config's asks, like one to another kept script (next tests).
+  assert.deepEqual(connect(phoneLink(A), new FakeStore(), B, () => true), { url: A, from: 'link', address: withQuery(A), switched: true });
+  assert.deepEqual(connect(phoneLink(B), new FakeStore(), B, never), { url: B, from: 'link', address: withQuery(B), switched: false });
+});
+
+/** What client.ts does with a connection: a switch forgets the old household's session, typing and photos. */
+function load(href: string, store: FakeStore, config: string, answer: boolean) {
+  let asked = 0, dropped = 0;
+  const c = connect(href, store, config, () => { asked++; return answer; });
+  if (c.switched) forgetHousehold(store, false, () => { dropped++; });
+  return { ...c, asked, dropped };
+}
+const householdA = () => ({ 'receipt-logger.session': 'tokA', 'receipt-logger.drafts': '{"r1":{}}', 'receipt-logger.view': '{}' });
+
+test('Round 13 M1: a device on src/config.ts asks before a link to another script, and a switch drops its session, typing and photos', () => {
+  // No: it stays on config's script with everything it had, and keeps no address of its own.
+  const stay = new FakeStore(householdA());
+  const no = load(phoneLink(B), stay, A, false);
+  assert.deepEqual([no.url, no.from, no.address, no.switched, no.asked, no.dropped], [A, 'config', PAGE, false, 1, 0]);
+  assert.equal(stay.getItem('receipt-logger.session'), 'tokA');
+  assert.equal(stay.getItem(CONNECT_KEY), null);
+
+  // Yes: exactly like switching from a kept script.
+  const go = new FakeStore(householdA());
+  const yes = load(phoneLink(B), go, A, true);
+  assert.deepEqual([yes.url, yes.from, yes.switched, yes.asked, yes.dropped], [B, 'link', true, 1, 1]);
+  assert.deepEqual([...go.map.keys()], [CONNECT_KEY]);
+  assert.equal(go.getItem(CONNECT_KEY), B);
+  const kept = new FakeStore({ [CONNECT_KEY]: A, ...householdA() });
+  const fromKept = load(phoneLink(B), kept, PLACEHOLDER, true);
+  assert.deepEqual([fromKept.switched, fromKept.dropped, [...kept.map.keys()]], [true, 1, [CONNECT_KEY]]);
+
+  // A ?connect= address to another script than config's asks too (an icon or a crafted address).
+  const viaAddress = new FakeStore(householdA());
+  const q = load(withQuery(B), viaAddress, A, false);
+  assert.deepEqual([q.url, q.from, q.asked, viaAddress.getItem('receipt-logger.session')], [A, 'config', 1, 'tokA']);
+  // The same script as config's: nothing to ask, nothing dropped.
+  const same = new FakeStore(householdA());
+  const s = load(phoneLink(A), same, A, false);
+  assert.deepEqual([s.url, s.from, s.switched, s.asked, same.getItem('receipt-logger.session')], [A, 'link', false, 0, 'tokA']);
+});
+
+test('Round 13 M1: a link on a device whose kept address is unreadable, or that holds a session with no address, drops them without asking', () => {
+  const broken = new FakeStore({ [CONNECT_KEY]: 'not a script address', ...householdA() });
+  const b = load(phoneLink(B), broken, PLACEHOLDER, false);
+  assert.deepEqual([b.url, b.switched, b.asked, b.dropped, [...broken.map.keys()]], [B, true, 0, 1, [CONNECT_KEY]]);
+  const orphan = new FakeStore(householdA());
+  const o = load(phoneLink(B), orphan, PLACEHOLDER, false);
+  assert.deepEqual([o.url, o.switched, o.asked, [...orphan.map.keys()]], [B, true, 0, [CONNECT_KEY]]);
+  // A fresh phone has nothing to drop.
+  const fresh = load(phoneLink(B), new FakeStore(), PLACEHOLDER, false);
+  assert.deepEqual([fresh.switched, fresh.dropped], [false, 0]);
 });
 
 test('a link to another household asks first; yes switches, no keeps the old one', () => {
