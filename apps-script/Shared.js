@@ -479,8 +479,22 @@ function learnKey(text) {
   return (kept.some((w) => !number(w) && !BRANCH_WORD.test(w)) ? kept : words).join(' ');
 }
 
+/**
+ * learnKey for a store: a short number at the end goes too, so "Pebble Mart 12" and "Pebble Mart 98" are one store
+ * (a reader that drops the "#" of "#12", practice run M1). Only numbers left, or "STORE 24": as learnKey keeps it.
+ * @param {unknown} text
+ */
+function storeKey(text) {
+  const words = learnKey(text).split(' ').filter(Boolean);
+  let end = words.length;
+  while (end > 0 && /^\d{1,3}$/.test(words[end - 1] ?? '')) end--;
+  const kept = words.slice(0, end);
+  return (kept.some((w) => !/^\d+$/.test(w) && !BRANCH_WORD.test(w)) ? kept : words).join(' ');
+}
+
 /** @param {LearnKind} kind @param {string} store @param {string} read */
-const learnRuleKey = (kind, store, read) => kind + '|' + (kind === 'store' ? '' : learnKey(store)) + '|' + learnKey(read);
+const learnRuleKey = (kind, store, read) =>
+  kind + '|' + (kind === 'store' ? '' : storeKey(store)) + '|' + (kind === 'store' ? storeKey(read) : learnKey(read));
 
 /** Rules by key. The later of two rules with the same key wins (the list is oldest first). @param {LearnedRule[]} rules */
 function ruleIndex(rules) {
@@ -571,7 +585,7 @@ function learnedChanges(read, saved, rules) {
   const store = saved.store.trim();
   // The store the page took item fills from: the learned one, or as read.
   const fromStore = learnKey(read.store) ? idx.get(learnRuleKey('store', '', read.store.trim())) ?? read.store.trim() : read.store.trim();
-  const elsewhere = learnKey(fromStore) !== learnKey(store) ? new Map(idx) : null;
+  const elsewhere = storeKey(fromStore) !== storeKey(store) ? new Map(idx) : null;
   const filledThere = (/** @type {LearnKind} */ kind, /** @type {string} */ key, /** @type {string} */ now) =>
     !!elsewhere && !!learnKey(key) && elsewhere.get(learnRuleKey(kind, fromStore, key)) === now;
   teach('store', '', read.store.trim(), read.store.trim(), store);

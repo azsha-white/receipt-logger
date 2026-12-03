@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GOOD_READING, makeGoogle, type FakeGoogle } from '../dev/fake-google.ts';
 import {
-  applyLearned, learnedChanges, learnKey, MAX_LEARNED, newUlid, type LearnedRule, type LearnItem, type Receipt,
+  applyLearned, learnedChanges, learnKey, storeKey, MAX_LEARNED, newUlid, type LearnedRule, type LearnItem, type Receipt,
 } from '../src/shared/receipts.js';
 import { draftOf, dropMark, fillFromReading, learnedCount, readBefore, readDraft, sameTyping, storeChanged, toSave, useRead } from '../src/draft.ts';
 import type { SavedItem } from '../src/client.ts';
@@ -75,6 +75,28 @@ test('gate L18: a number that is part of a store name stays; only a branch numbe
   assert.equal(applyLearned('STORE 24', [], rules).store?.use, 'Corner Shop');
   assert.equal(applyLearned('STORE 7', [], rules).store, undefined);
   assert.equal(applyLearned('RANCH MARKET', [], [{ kind: 'store', store: '', read: '99 RANCH MARKET', use: '99 Ranch' }]).store, undefined);
+});
+
+test('practice M1: "Pebble Mart 12" taught, "Pebble Mart 98" filled: the phone reader drops the "#" of a branch number', () => {
+  assert.equal(storeKey('Pebble Mart 12'), 'pebble mart');
+  assert.equal(storeKey('Pebble Mart 98'), 'pebble mart');
+  assert.equal(storeKey('PEBBLE MART #12'), 'pebble mart');
+  // A number that is the name, or the start of it, stays.
+  assert.equal(storeKey('76'), '76');
+  assert.equal(storeKey('STORE 24'), 'store 24');
+  assert.notEqual(storeKey('STORE 24'), storeKey('STORE 7'));
+  assert.equal(storeKey('99 RANCH MARKET'), '99 ranch market');
+  // Item names keep their numbers: a 12 pack is not a 24 pack.
+  assert.equal(learnKey('COKE 12'), 'coke 12');
+  // r1 as the phone read it, fixed and saved.
+  const ops = learnedChanges(
+    { store: 'Pebble Mart 12', items: [{ item_id: 'a', description: 'EGGS LG', category: 'Groceries' }] },
+    { store: 'Pebble Mart', items: [{ item_id: 'a', description: 'Eggs', category: 'Household' }] }, []);
+  const rules: LearnedRule[] = ops.map((o) => ({ kind: o.kind, store: o.store, read: o.read, use: o.use }));
+  // r2 as the phone read it.
+  const fill = applyLearned('Pebble Mart 98', [{ item_id: 'b', description: 'EGGS LG', category: 'Groceries' }], rules);
+  assert.deepEqual(fill.store, { read: 'Pebble Mart 98', use: 'Pebble Mart' });
+  assert.deepEqual(fill.items.b, { name: { read: 'EGGS LG', use: 'Eggs' }, category: { read: 'Groceries', use: 'Household' } });
 });
 
 test('gate L17: the store changed on the form (Zara to H&M): item fills of Zara go back to what was read and teach H&M nothing', () => {

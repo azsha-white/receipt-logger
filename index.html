@@ -7,6 +7,8 @@
     <!-- Only this page's own code and font load, and it talks only to the household's script. -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'" />
     <meta name="theme-color" content="#cbe6fb" />
+    <!-- No icon file: an empty one stops the browser asking for /favicon.ico and getting a 404 (practice L2). -->
+    <link rel="icon" href="data:," />
     <title>Our receipts</title>
   </head>
   <body>

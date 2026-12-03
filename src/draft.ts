@@ -1,6 +1,6 @@
 // What is being typed on a receipt form, before Save. Pure: no page, no storage.
 import {
-  applyLearned, difference, learnedItems, learnKey, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
+  applyLearned, difference, learnedItems, learnKey, storeKey, FIRST_CATEGORY, formatMoney, missingParts, nextCategory, parseMoney, plainMoney, settle, suggestedFix, suggestedTotal,
   type Item, type LearnedRule, type Payer, type Receipt, type ReceiptInput, type Whose,
 } from './shared/receipts.js';
 import type { SavedItem } from './client.ts';
@@ -212,7 +212,7 @@ export function readDraft(r: Receipt, items: SavedItem[], rules: LearnedRule[], 
 export function storeChanged(d: Draft, read: SavedItem[] | null, rules: LearnedRule[], categories?: string[]): boolean {
   let changed = false;
   const marks = d.learned?.items;
-  if (marks && learnKey(d.store) !== learnKey(d.learned?.at ?? '')) {
+  if (marks && storeKey(d.store) !== storeKey(d.learned?.at ?? '')) {
     for (const it of d.items) {
       const m = marks[it.item_id];
       if (!m) continue;

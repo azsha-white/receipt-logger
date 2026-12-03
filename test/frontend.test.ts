@@ -12,7 +12,9 @@ import { afterClaude, firstReader, photoToRetake } from '../src/reader-pick.ts';
 import type { Receipt } from '../src/shared/receipts.js';
 
 test('only a deployed script address counts as set up', () => {
-  assert.equal(isScriptUrl(APPS_SCRIPT_URL), APPS_SCRIPT_URL !== 'PASTE_APPS_SCRIPT_URL_HERE');
+  // As a string: once a real URL is pasted in, the two literal types have no overlap and tsc refuses the build (practice H2).
+  const url: string = APPS_SCRIPT_URL;
+  assert.equal(isScriptUrl(url), url !== 'PASTE_APPS_SCRIPT_URL_HERE');
   assert.equal(isScriptUrl('PASTE_APPS_SCRIPT_URL_HERE'), false);
   assert.equal(isScriptUrl('https://script.google.com/macros/s/AKfy_cb-123/exec'), true);
   assert.equal(isScriptUrl('https://script.google.com/macros/s/AKfy/dev'), false);

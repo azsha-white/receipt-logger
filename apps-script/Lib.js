@@ -155,6 +155,17 @@ function readMoneyCell(v) {
   return { cents: cents + 0, bad: false };
 }
 
+/**
+ * A date cell as "YYYY-MM-DD": the day the cell shows. Apps Script hands a date cell over as an instant made in the
+ * script's time zone, so reading it in the Sheet's moved it a day when the two differ (practice run H1). Days are
+ * written as text now; this reads the rows written before. shown is the cell's display value.
+ */
+function dayOfCell_(v, shown) {
+  var s = readText(shown);
+  if (isDay(s)) return s;
+  return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
 function isDate_(v) {
   return Object.prototype.toString.call(v) === '[object Date]';
 }
@@ -262,7 +273,7 @@ function derivedReceiptCells(r, items, photoCount, paidBackCents) {
 
 function receiptRow(r, items, photoCount, paidBackCents) {
   return [
-    textCell(r.receipt_id), r.date, textCell(r.store), moneyCell(r.total_cents), moneyCell(r.extra_cents),
+    textCell(r.receipt_id), textCell(r.date), textCell(r.store), moneyCell(r.total_cents), moneyCell(r.extra_cents),
     r.for, r.paid_by, r.split_how, moneyCell(r.michael_cents),
     textCell(r.checked_at), r.source, r.reading, textCell(r.added_at), textCell(r.updated_at), textCell(r.revision)
   ].concat(derivedReceiptCells(r, items, photoCount, paidBackCents));
@@ -277,14 +288,14 @@ function itemRows(r, items, newId) {
     return [
       textCell(it.item_id), textCell(r.receipt_id), i + 1, 'item', textCell(it.description),
       it.qty === null ? '' : it.qty, moneyCell(it.amount_cents), textCell(it.category), it.for, it.unsure,
-      r.date, textCell(r.store),
+      textCell(r.date), textCell(r.store),
       counted ? moneyCell(l.value) : '', counted ? moneyCell(l.michael) : '', counted ? moneyCell(l.sarah) : ''
     ];
   });
   if (counted && s.not_matched !== 0) {
     var n = s.lines[s.lines.length - 1];
     rows.push([textCell(newId()), textCell(r.receipt_id), rows.length + 1, 'not_matched', textCell(NOT_MATCHED), '', moneyCell(n.value),
-      textCell(NOT_MATCHED), 'Both', false, r.date, textCell(r.store), moneyCell(n.value), moneyCell(n.michael), moneyCell(n.sarah)]);
+      textCell(NOT_MATCHED), 'Both', false, textCell(r.date), textCell(r.store), moneyCell(n.value), moneyCell(n.michael), moneyCell(n.sarah)]);
   }
   return rows;
 }

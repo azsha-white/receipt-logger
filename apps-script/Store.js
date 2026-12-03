@@ -14,7 +14,15 @@ function openTab_(ss, name) {
   var values = sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), Math.max(sheet.getLastColumn(), width)).getValues();
   var bad = checkHeaders(name, values[0], HEADERS[name]);
   if (bad) fail_(bad.error.code, bad.error.message);
-  return { name: name, sheet: sheet, rows: values.slice(1) };
+  var rows = values.slice(1);
+  // Old rows hold a date cell in the Date column: it becomes the day the cell shows (see dayOfCell_).
+  var day = HEADERS[name].indexOf('Date');
+  var dated = day < 0 ? [] : rows.map(function (row, i) { return isDate_(row[day]) ? i : -1; }).filter(function (i) { return i >= 0; });
+  if (dated.length) {
+    var shown = sheet.getRange(2, day + 1, rows.length, 1).getDisplayValues();
+    dated.forEach(function (i) { rows[i][day] = dayOfCell_(rows[i][day], shown[i][0]); });
+  }
+  return { name: name, sheet: sheet, rows: rows };
 }
 
 /** Every tab a write can touch, all checked before anything is written. */

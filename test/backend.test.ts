@@ -717,3 +717,34 @@ test('paid_back.add refuses anything odd and writes nothing', () => {
   assert.equal(g.call(g.session, 'paid_back.undo', { batch_id: 'x' }).error.code, 'BAD_REQUEST');
   assert.equal(data(g, 'Paid back').length, 0);
 });
+
+test('practice H1: a date stays as typed through save, list, save, list, whatever the Sheet and script time zones', () => {
+  const zones: [string, string][] = [['America/Los_Angeles', 'America/New_York'], ['Asia/Tokyo', 'America/New_York'],
+    ['America/New_York', 'Pacific/Auckland'], ['UTC', 'America/Los_Angeles'], ['America/New_York', 'America/New_York']];
+  for (const [sheet, script] of zones) {
+    const g = ready();
+    g.zones.sheet = sheet;
+    g.zones.script = script;
+    const at = sheet + ' / ' + script;
+    const r = finished({ date: '2026-12-02', total_cents: 1250, for: 'Michael', paid_by: 'Sarah' }, [item('Lamp', 1250)]);
+    const listed = () => (g.call(g.session, 'list').data.receipts as { receipt_id: string; date: string; revision: string }[]).find((x) => x.receipt_id === r.receipt.receipt_id)!;
+    assert.equal(g.call(g.session, 'receipt.save', r).ok, true, at);
+    let got = listed();
+    assert.equal(got.date, '2026-12-02', at + ': first list');
+    // Changed elsewhere, the date untouched: sent back as it was listed.
+    const again = g.call(g.session, 'receipt.save', save({ ...r.receipt, date: got.date, store: 'Corner Hardware' }, r.items, got.revision));
+    assert.equal(again.ok, true, at + ' ' + JSON.stringify(again));
+    got = listed();
+    assert.equal(got.date, '2026-12-02', at + ': after the edit');
+    assert.deepEqual(col(g, 'Items', 'Date'), ['2026-12-02'], at + ': the item rows too');
+    // Rows written before this fix hold a date cell: read as the day the cell shows.
+    const grid = g.tab('Receipts').grid;
+    const dateAt = (grid[0] as string[]).indexOf('Date');
+    grid[1]![dateAt] = g.makeDate(2026, 10, 15);
+    assert.equal(listed().date, '2026-11-15', at + ': an old date cell');
+    assert.equal(markBack(g, g.session).r.ok, true);
+    const pb = g.tab('Paid back').grid;
+    pb[1]![(pb[0] as string[]).indexOf('Date')] = g.makeDate(2026, 11, 2);
+    assert.equal(g.call(g.session, 'list').data.paid_back[0].date, '2026-12-02', at + ': an old Paid back date cell');
+  }
+});

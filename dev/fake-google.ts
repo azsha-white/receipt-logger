@@ -22,7 +22,24 @@ function asTyped(v: unknown, makeDate: (y: number, m: number, d: number) => Date
 
 type Hooks = { onWrite?: () => void };
 
-export function fakeSheet(name: string, log: string[], hooks: Hooks, makeDate = (y: number, m: number, d: number) => new Date(y, m, d)) {
+/** "YYYY-MM-DD" of an instant on the calendar of a time zone. */
+export function dayIn(d: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+/** The instant that is midnight starting this day in a time zone. */
+function midnightIn(tz: string, y: number, m: number, d: number): number {
+  const wall = (t: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+      .formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
+    return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
+  };
+  let t = Date.UTC(y, m, d);
+  for (let i = 0; i < 3; i++) t = Date.UTC(y, m, d) - (wall(t) - t);
+  return t;
+}
+
+export function fakeSheet(name: string, log: string[], hooks: Hooks, makeDate = (y: number, m: number, d: number) => new Date(y, m, d),
+  dayShown = (d: Date) => dayIn(d, Intl.DateTimeFormat().resolvedOptions().timeZone)) {
   const grid: Cell[][] = [];
   let maxRows = 1000;
   const filled = (v: Cell | undefined) => v !== '' && v !== undefined;
@@ -39,6 +56,14 @@ export function fakeSheet(name: string, log: string[], hooks: Hooks, makeDate = 
         return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
           const v = grid[r - 1 + i]?.[c - 1 + j] ?? '';
           return typeof v === 'object' && 'formula' in v ? '#FORMULA ' + v.formula : v;
+        }));
+      },
+      /** As the cell shows it: a date cell (formatted yyyy-mm-dd) shows its own day, whatever the time zones. */
+      getDisplayValues: () => {
+        log.push('sheet.read ' + name);
+        return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
+          const v = grid[r - 1 + i]?.[c - 1 + j] ?? '';
+          return v instanceof Date ? dayShown(v) : typeof v === 'object' ? '#FORMULA' : typeof v === 'boolean' ? String(v).toUpperCase() : String(v);
         }));
       },
       setValues: (vals: unknown[][]) => {
@@ -116,15 +141,19 @@ export function makeGoogle() {
     }
     static now() { return now(); }
   }
-  const makeDate = (y: number, m: number, d: number) => new FakeDate(y, m, d);
+  // The Sheet's time zone (File, Settings) and the script's (appsscript.json). Apps Script hands a date cell to the
+  // script as midnight of its day in the script's time zone; the real ones may differ (practice run H1).
+  const zones = { sheet: 'America/New_York', script: 'America/New_York' };
+  const makeDate = (y: number, m: number, d: number) => new FakeDate(midnightIn(zones.script, y, m, d));
+  const dayShown = (d: Date) => dayIn(d, zones.script);
 
-  const sheets = [fakeSheet('Sheet1', log, hooks, makeDate)];
+  const sheets = [fakeSheet('Sheet1', log, hooks, makeDate, dayShown)];
   const ss = {
     getSheetByName: (n: string) => sheets.find((s) => s.name === n) ?? null,
-    insertSheet: (n: string) => { const s = fakeSheet(n, log, hooks, makeDate); sheets.push(s); return s; },
+    insertSheet: (n: string) => { const s = fakeSheet(n, log, hooks, makeDate, dayShown); sheets.push(s); return s; },
     getSheets: () => sheets,
     deleteSheet: (s: unknown) => { sheets.splice(sheets.indexOf(s as never), 1); },
-    getSpreadsheetTimeZone: () => 'America/New_York',
+    getSpreadsheetTimeZone: () => zones.sheet,
     getUrl: () => 'https://docs.google.com/spreadsheets/d/FAKE/edit',
   };
 
@@ -191,8 +220,12 @@ export function makeGoogle() {
       newBlob: (d: string | number[]) => ({ getBytes: () => (typeof d === 'string' ? signed(Buffer.from(d, 'utf8')) : d) }),
       base64Decode: (s: string) => signed(Buffer.from(s, 'base64')),
       base64Encode: (b: number[]) => raw(b).toString('base64'),
-      formatDate: (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
+      formatDate: (d: Date, tz: string, format: string) => {
+        if (format !== 'yyyy-MM-dd') throw new Error('The fake formats yyyy-MM-dd only, not ' + format);
+        return dayIn(d, tz);
+      },
     },
+    Session: { getScriptTimeZone: () => zones.script },
     Drive: {
       Files: {
         create: (meta: { name: string; mimeType: string; parents?: string[] }, blob: { getBytes: () => number[] } | null) => {
@@ -252,7 +285,7 @@ export function makeGoogle() {
     if (!s) throw new Error('No tab ' + n);
     return s;
   };
-  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, postText, call };
+  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, zones, makeDate, postText, call };
 }
 
 export type FakeGoogle = ReturnType<typeof makeGoogle>;
