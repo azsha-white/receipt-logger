@@ -1,7 +1,7 @@
 {
   "name": "receipt-logger",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Household receipt tracker: static front end on GitHub Pages, Google Apps Script API, Google Sheet as the record.",
   "type": "module",
   "scripts": {

@@ -5,6 +5,8 @@ the new version number. Versions follow x.y.z: `patch` for fixes, `minor` for ne
 need the owner to redo setup.
 
 ## Unreleased
+
+## v0.3.1 — 2026-12-03
 - **Phone link** no longer hands out a dead address. In a copied Sheet, Google can name an address that is not the
   deployment and answers "page not found". An address the Sheet found itself gives a link only if it answered like the
   script; else it asks for the **Web app URL** from **Deploy > Manage deployments** and keeps it. A pasted address
