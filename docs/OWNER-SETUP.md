@@ -1,4 +1,6 @@
-# Set up Receipt Logger (for the owner)
+# Set up Bark & Budget (for the owner)
+
+Bark & Budget is the household's receipt page. Its Google Sheet and the Sheet's menu are still called **Receipt Logger**.
 
 This guide is for **the owner**: whichever of you keeps the household's Google Sheet. The Sheet and the receipt photos live in your Google account. The other person needs no Google account: you both come in with one household passcode.
 
@@ -58,15 +60,15 @@ Do these in this order, so the Home Screen icon stays connected.
 
 1. Open the phone link in **Safari** (not inside a message or another app: tap and hold the link and choose Open in Safari, or paste it into Safari).
 2. Put in the passcode and check that the list shows.
-3. Tap **Share** (the square with an arrow), then **Add to Home Screen**, then **Add**.
-4. Open Receipt Logger from the Home Screen icon and put in the passcode once more. The icon keeps its own sign-in, separate from Safari.
+3. Tap **Share** (the square with an arrow), then **Add to Home Screen**. The name **Bark & Budget** and the icon with Tibia are filled in. Tap **Add**.
+4. Open Bark & Budget from the Home Screen icon and put in the passcode once more. The icon keeps its own sign-in, separate from Safari.
 
 **Android**
 
 1. Open the phone link in **Chrome**.
 2. Put in the passcode and check that the list shows.
 3. Tap the menu (three dots), then **Add to Home screen**, then **Add**.
-4. Open Receipt Logger from the Home Screen icon. If it asks for the passcode, put it in once more.
+4. Open Bark & Budget from the Home Screen icon. If it asks for the passcode, put it in once more.
 
 **A computer:** open the phone link in Chrome, come in, and bookmark the page.
 

@@ -1,4 +1,6 @@
-# Receipt Logger
+# Bark & Budget
+
+The app is Bark & Budget; the repository, its address and the Google Sheet's menu keep the name Receipt Logger.
 
 A household receipt tracker for two people, on one page. Come in with the household passcode, photograph a receipt or
 type it in, and it lands as rows in the household's own Google Sheet. A photo is kept the moment it is added, and

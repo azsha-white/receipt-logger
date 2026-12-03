@@ -12,6 +12,10 @@ need the owner to redo setup.
   asked for again (**Use another address** in the box forgets it); a wrongly shaped or /dev address is refused. A
   checked address that stopped answering is asked for again. **3. How to publish** and the owner guide say
   to copy the Web app URL after Deploy.
+- The page is now called **Bark & Budget**: the browser tab, the passcode screen and the Home Screen name. It has a
+  Home Screen icon and a browser tab icon with Tibia. A Home Screen icon still opens the page it was added from, so
+  it stays connected. The Sheet's menu is still **Receipt Logger**. "Bark & Budget" and its spellings are refused as
+  a passcode.
 
 ## v0.3.0 — 2026-12-03
 - Owners set up from a link: copy the template Sheet, then **Receipt Logger → 1. Set up, 2. Set passcode, 3. How to

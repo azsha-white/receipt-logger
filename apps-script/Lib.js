@@ -310,7 +310,8 @@ function neverFilled(r, items) {
 var PASSCODE_MIN = 12;
 var COMMON_PASSCODES = ['password1234', 'password12345', 'passwordpassword', 'mypassword123', 'qwertyuiop12', 'qwertyuiop123',
   'letmein12345', 'iloveyou1234', 'iloveyou12345', 'welcome12345', 'abcdefghijkl', 'abcdefghijklm', 'abcdef123456',
-  'administrator', 'correct horse battery staple', 'correcthorsebatterystaple', 'receipt logger', 'receiptlogger', 'our receipts'];
+  'administrator', 'correct horse battery staple', 'correcthorsebatterystaple', 'receipt logger', 'receiptlogger', 'our receipts',
+  'bark & budget', 'bark and budget', 'barkandbudget', 'bark budget'];
 
 /** The same passcode typed on another keyboard must match: NFKC, lower case, single spaces. */
 function normalizePasscode(text) {

@@ -4,6 +4,26 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-02 — App name Bark & Budget and the Tibia Home Screen icon (branch `fix-phone-link`, not released)
+
+The page is called Bark & Budget (tab, passcode screens, iPhone `apple-mobile-web-app-title`, manifest name and short_name). The Sheet menu, repo, URL and Sheet name stay Receipt Logger.
+
+**State now**
+- Observed: `npm test` 205 of 205 (new `test/app-icon.test.ts`; backend: the app name refused as a passcode); `npm run build` clean, dist/ has the icons and `manifest.webmanifest`, links rewritten to `/receipt-logger/...`.
+- Observed: dev and preview pages in headless Chromium and Playwright WebKit: title, passcode-screen heading and every icon/manifest URL 200, no console errors or warnings.
+- Not observed: Add to Home Screen on a real iPhone or Android (label, icon, maskable crop, that the icon still opens its `?connect=` address).
+
+**Shape**
+- `public/`: favicon-32, apple-touch-icon-180, icon-192/512 (purpose any), icon-maskable-192/512 (art at 78% on #CFE6F8, made with System.Drawing from `.forge/graphics/app-icon/icon-1024.png`; purpose maskable), `manifest.webmanifest`.
+- CSP gains `manifest-src 'self'` (default-src is 'none', so the manifest was otherwise blocked).
+
+**Gotchas**
+- The manifest has no `start_url` on purpose: iPhone Safari opens a manifest's start_url from the Home Screen, and "./" would drop `?connect=`, which a Home Screen icon needs (it starts with empty storage). Without it the icon opens the address it was added from, as before.
+- `display` is "browser", and there is no apple-mobile-web-app-capable: the page never asked for standalone, so the icon opens as before.
+- An icon already on a Home Screen keeps its old name and picture until it is removed and added again.
+
+---
+
 # 2026-12-03 — Fix: Phone link gave a dead address (branch `fix-phone-link`, not released)
 
 On a real copy of the template, `ScriptApp.getService().getUrl()` gave an /exec address (a shorter id) that is not the deployment and answers 404, so 4. Phone link handed out a dead link with a red warning. The real Web app URL from Manage deployments answered POST whoami with SIGN_IN.

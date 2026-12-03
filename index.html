@@ -5,11 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <!-- Only this page's own code and font load, and it talks only to the household's script. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'" />
     <meta name="theme-color" content="#cbe6fb" />
-    <!-- No icon file: an empty one stops the browser asking for /favicon.ico and getting a 404 (practice L2). -->
-    <link rel="icon" href="data:," />
-    <title>Our receipts</title>
+    <!-- Files in public/. Vite puts the base (/receipt-logger/) in front, so they load on GitHub Pages too. -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- No apple-mobile-web-app-capable on purpose: the Home Screen icon opens as it did before the icon came. -->
+    <meta name="apple-mobile-web-app-title" content="Bark &amp; Budget" />
+    <title>Bark &amp; Budget</title>
   </head>
   <body>
     <div id="update" class="update" hidden><span id="update-label">Update available</span><button id="update-btn" type="button">Get it</button></div>

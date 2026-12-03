@@ -173,6 +173,19 @@ test('weak passcodes are refused in the prompt, and cancel changes nothing', () 
   assert.equal(g.props.has('PASSCODE'), false);
 });
 
+test('the app name is too easy to guess as a passcode, however it is typed', () => {
+  const g = makeGoogle();
+  g.gas.setup();
+  g.ui.answers = ['Bark & Budget', 'BARK  AND  BUDGET', 'barkandbudget', 'Our Receipts', null];
+  g.gas.menuSetPasscode();
+  assert.equal(g.ui.prompts.length, 5);
+  // "bark budget" is refused too, though at 11 characters it is already too short.
+  assert.equal(g.gas.passcodeProblem('bark budget'), 'It needs at least 12 characters.');
+  assert.ok((g.ctx as any).COMMON_PASSCODES.includes('bark budget'));
+  for (const i of [1, 2, 3, 4]) assert.match(g.ui.prompts[i], /easy to guess/, 'answer ' + (i - 1));
+  assert.equal(g.props.has('PASSCODE'), false);
+});
+
 test('sessions: sign_out forgets one device, 20 at most, 180 days idle', () => {
   const g = ready();
   g.clock.frozen = Date.now();

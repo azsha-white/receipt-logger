@@ -135,7 +135,7 @@ const OWNER_GUIDE = 'https://github.com/azsha-white/receipt-logger/blob/main/doc
 
 function lockScreen(): HTMLElement {
   if (!isSetUp) {
-    return h('main', { class: 'lockpage' }, tibia('peek', 'peek'), title('Our receipts'),
+    return h('main', { class: 'lockpage' }, tibia('peek', 'peek'), title('Bark & Budget'),
       h('p', {}, 'This page is not connected to your household\u2019s Google Sheet yet.'),
       h('p', {}, 'Open the phone link that the owner of the Sheet sent you. You only need it once on each phone or computer.'),
       h('p', { class: 'quiet' }, 'Own the Sheet and setting it up? Follow the ', h('a', { href: OWNER_GUIDE, target: '_blank', rel: 'noopener noreferrer' }, 'owner setup guide'), '.'));
@@ -145,7 +145,7 @@ function lockScreen(): HTMLElement {
   const enter = h('button', { class: 'main', type: 'submit' }, 'Come in');
   const dog = tibia('peek', 'peek');
   const form = h('form', { class: 'lock' },
-    title('Our receipts'), h('label', { for: 'code' }, 'Household passcode'), code, problem, enter,
+    title('Bark & Budget'), h('label', { for: 'code' }, 'Household passcode'), code, problem, enter,
     h('p', { class: 'quiet' }, 'You only do this once on each phone or computer.'),
     canForget ? button('Connected to another Sheet?', 'link', () => {
       if (confirm('Forget this household\u2019s Sheet on this device? Receipts and photos it has not sent yet are dropped. To come back, open the phone link from the Sheet owner again.')) forgetSheet();
