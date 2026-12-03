@@ -1,4 +1,5 @@
 // npm run release -- patch | minor | major     (default: patch)
+// npm run release -- patch --no-push            does it all on this computer but does not push (to try it out)
 //
 // Ships a new version to everyone:
 //   1. refuses to run with uncommitted changes, and runs the tests
@@ -13,18 +14,24 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const type = process.argv[2] ?? 'patch';
-if (!['patch', 'minor', 'major'].includes(type)) {
-  console.error(`Usage: npm run release -- patch|minor|major   (got "${type}")`);
+const args = process.argv.slice(2);
+const noPush = args.includes('--no-push');
+const type = args.find((a) => !a.startsWith('--')) ?? 'patch';
+if (!['patch', 'minor', 'major'].includes(type) || args.some((a) => a.startsWith('--') && a !== '--no-push')) {
+  console.error(`Usage: npm run release -- patch|minor|major [--no-push]   (got "${args.join(' ')}")`);
   process.exit(2);
 }
 
+// Only npm needs a shell (it is npm.cmd on Windows), and its arguments here are single words. git gets its arguments
+// as they are: through a shell, "Release v0.2.0" was split in two on Windows and git looked for a file named v0.2.0.
 function run(cmd, args, { capture = false, allowFail = false } = {}) {
+  const shell = cmd === 'npm' && process.platform === 'win32';
+  if (shell && args.some((a) => !/^[\w.-]+$/.test(a))) throw new Error(`Not safe through a shell: npm ${args.join(' ')}`);
   const r = spawnSync(cmd, args, {
     cwd: root,
     stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit',
     encoding: 'utf8',
-    shell: process.platform === 'win32', // npm is npm.cmd on Windows
+    shell,
   });
   if (r.status !== 0 && !allowFail) {
     console.error(`\n${cmd} ${args.join(' ')} failed.`);
@@ -69,6 +76,12 @@ writeFileSync(changelogPath, changelog);
 run('git', ['add', 'package.json', 'package-lock.json', 'CHANGELOG.md']);
 run('git', ['commit', '-m', `Release ${tag}`]);
 run('git', ['tag', '-a', tag, '-m', `Release ${tag}`]);
+if (noPush) {
+  const subject = run('git', ['log', '-1', '--format=%s'], { capture: true }).stdout.trim();
+  console.log(`\n--no-push: committed "${subject}" and tagged ${tag} here only. Nothing was pushed.`);
+  console.log(`To undo: git tag -d ${tag} && git reset --hard HEAD~1`);
+  process.exit(0);
+}
 run('git', ['push', '--follow-tags']);
 
 console.log(`\nReleased ${tag}.`);
