@@ -133,11 +133,19 @@ const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`
 
 const OWNER_GUIDE = 'https://github.com/azsha-white/receipt-logger/blob/main/docs/OWNER-SETUP.md';
 
+/** Opened from the Home Screen as its own app: no address bar, so a phone link cannot be opened in it. */
+const installed = () => matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
 function lockScreen(): HTMLElement {
   if (!isSetUp) {
     return h('main', { class: 'lockpage' }, tibia('peek', 'peek'), title('Bark & Budget'),
-      h('p', {}, 'This page is not connected to your household\u2019s Google Sheet yet.'),
-      h('p', {}, 'Open the phone link that the owner of the Sheet sent you. You only need it once on each phone or computer.'),
+      ...(installed() ? [
+        h('p', {}, 'This Home Screen icon is not connected to your household\u2019s Google Sheet.'),
+        h('p', {}, 'Remove the icon from the Home Screen. Open the phone link from the owner of the Sheet in Safari (Chrome on Android), come in, and add it to the Home Screen again.'),
+      ] : [
+        h('p', {}, 'This page is not connected to your household\u2019s Google Sheet yet.'),
+        h('p', {}, 'Open the phone link that the owner of the Sheet sent you. You only need it once on each phone or computer.'),
+      ]),
       h('p', { class: 'quiet' }, 'Own the Sheet and setting it up? Follow the ', h('a', { href: OWNER_GUIDE, target: '_blank', rel: 'noopener noreferrer' }, 'owner setup guide'), '.'));
   }
   const problem = h('p', { class: 'err', id: 'codeerr', role: 'alert' }, asked ? 'Please put in the household passcode again.' : '');
@@ -148,7 +156,9 @@ function lockScreen(): HTMLElement {
     title('Bark & Budget'), h('label', { for: 'code' }, 'Household passcode'), code, problem, enter,
     h('p', { class: 'quiet' }, 'You only do this once on each phone or computer.'),
     canForget ? button('Connected to another Sheet?', 'link', () => {
-      if (confirm('Forget this household\u2019s Sheet on this device? Receipts and photos it has not sent yet are dropped. To come back, open the phone link from the Sheet owner again.')) forgetSheet();
+      if (confirm('Forget this household\u2019s Sheet on this device? Receipts and photos it has not sent yet are dropped. ' + (installed()
+        ? 'This Home Screen icon connects to it again when it opens next. For another Sheet, remove the icon and add it again from that Sheet\u2019s phone link.'
+        : 'To come back, open the phone link from the Sheet owner again.'))) forgetSheet();
     }) : null);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

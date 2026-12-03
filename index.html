@@ -5,13 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <!-- Only this page's own code and font load, and it talks only to the household's script. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self' data:; base-uri 'none'; form-action 'none'" />
     <meta name="theme-color" content="#cbe6fb" />
     <!-- Files in public/. Vite puts the base (/receipt-logger/) in front, so they load on GitHub Pages too. -->
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- No apple-mobile-web-app-capable on purpose: the Home Screen icon opens as it did before the icon came. -->
+    <!-- The Home Screen icon opens as its own app, without the address bar. It finds its Sheet from ?connect= in its
+         address. The manifest link is added by src/client.ts once the page knows its Sheet (src/app-manifest.ts): a
+         link here would be read before that, and Chrome keeps the first manifest it reads. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Bark &amp; Budget" />
     <title>Bark &amp; Budget</title>
   </head>

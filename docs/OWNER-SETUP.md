@@ -61,14 +61,14 @@ Do these in this order, so the Home Screen icon stays connected.
 1. Open the phone link in **Safari** (not inside a message or another app: tap and hold the link and choose Open in Safari, or paste it into Safari).
 2. Put in the passcode and check that the list shows.
 3. Tap **Share** (the square with an arrow), then **Add to Home Screen**. The name **Bark & Budget** and the icon with Tibia are filled in. Tap **Add**.
-4. Open Bark & Budget from the Home Screen icon and put in the passcode once more. The icon keeps its own sign-in, separate from Safari.
+4. Open Bark & Budget from the Home Screen icon and put in the passcode once more. It opens as its own app, without Safari's address bar, and keeps its own sign-in, separate from Safari.
 
 **Android**
 
 1. Open the phone link in **Chrome**.
 2. Put in the passcode and check that the list shows.
-3. Tap the menu (three dots), then **Add to Home screen**, then **Add**.
-4. Open Bark & Budget from the Home Screen icon. If it asks for the passcode, put it in once more.
+3. Tap the menu (three dots), then **Add to Home screen**, then **Install** (or **Add**).
+4. Open Bark & Budget from the Home Screen icon. It opens as its own app. If it asks for the passcode, put it in once more.
 
 **A computer:** open the phone link in Chrome, come in, and bookmark the page.
 

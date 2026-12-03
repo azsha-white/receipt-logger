@@ -16,6 +16,9 @@ need the owner to redo setup.
   Home Screen icon and a browser tab icon with Tibia. A Home Screen icon still opens the page it was added from, so
   it stays connected. The Sheet's menu is still **Receipt Logger**. "Bark & Budget" and its spellings are refused as
   a passcode.
+- The Home Screen icon opens Bark & Budget as its own app, without the browser's address bar, on iPhone and Android.
+  It still finds its household's Sheet on its own: the app starts at the address that names the Sheet's script. An icon
+  that is not connected says to remove it and add it again from the phone link.
 
 ## v0.3.0 — 2026-12-03
 - Owners set up from a link: copy the template Sheet, then **Receipt Logger → 1. Set up, 2. Set passcode, 3. How to

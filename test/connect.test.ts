@@ -57,6 +57,19 @@ test('an iPhone Home Screen app starts with empty storage: the address it was ad
   assert.equal(homeScreen.getItem(CONNECT_KEY), A);
 });
 
+test('Add to Home Screen saves an address that names the script, whatever screen is open', () => {
+  // The Home Screen app opens with the address it was added from (the manifest has no start_url) and empty storage.
+  const store = new FakeStore();
+  const shown = connect(phoneLink(A), store, PLACEHOLDER, never).address!;
+  // Moving between screens changes only the hash (history.pushState('#form-01ABC')), so ?connect= stays.
+  for (const screen of ['#home', '#add', '#form-01ABC', '#receipt-01ABC']) {
+    const added = new URL(screen, shown).href;
+    assert.deepEqual(connect(added, new FakeStore(), PLACEHOLDER, never), { url: A, from: 'address', address: null, switched: false }, screen);
+  }
+  // A later visit without anything in its address puts it back before anyone can add the icon.
+  assert.equal(new URL(connect(PAGE, store, PLACEHOLDER, never).address!).searchParams.get('connect'), A);
+});
+
 test('blocked storage: the link still connects this visit, and the address carries it to the next', () => {
   const c = connect(phoneLink(A), null, PLACEHOLDER, never);
   assert.equal(c.url, A);

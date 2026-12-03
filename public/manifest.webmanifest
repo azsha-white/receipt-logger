@@ -2,7 +2,7 @@
   "name": "Bark & Budget",
   "short_name": "Bark & Budget",
   "scope": "./",
-  "display": "browser",
+  "display": "standalone",
   "background_color": "#CFE6F8",
   "theme_color": "#CFE6F8",
   "icons": [

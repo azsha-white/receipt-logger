@@ -3,6 +3,7 @@
 import { APPS_SCRIPT_URL } from './config.ts';
 import { post, type ApiError } from './api.ts';
 import { bareAddress, connect, forgetHousehold, type Connection, type Store } from './connect.ts';
+import { appManifestHref } from './app-manifest.ts';
 import type { Item, LearnedRule, PhotoEntry, Receipt, ReceiptInput } from './shared/receipts.js';
 import type { PaidBackRow } from './report.ts';
 import type { RawReading } from './phone-reading.ts';
@@ -23,6 +24,13 @@ const connection: Connection = import.meta.env.DEV
     'Switch to it? Receipts and photos this device has not sent yet are dropped. Only switch if the Sheet owner sent you this link.'));
 if (connection.switched) forgetHousehold(storage(), false, dropPhotos);
 if (connection.address !== null) history.replaceState(history.state, '', connection.address);
+// The manifest goes in now, not in index.html: a Home Screen app made from here starts at this household's address.
+document.head.append(Object.assign(document.createElement('link'), {
+  rel: 'manifest',
+  href: connection.url && connection.from !== 'config'
+    ? appManifestHref(new URL(import.meta.env.BASE_URL, location.href).href, connection.url)
+    : import.meta.env.BASE_URL + 'manifest.webmanifest',
+}));
 
 // In "npm run dev" the script is the real code over fakes (dev/fake-backend.ts). The build drops that branch.
 // The page's own "?fake=mismatch" and so on picks what the fake reader answers.

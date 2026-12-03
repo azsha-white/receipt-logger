@@ -4,6 +4,28 @@ Newest entry on top. One entry per finished feature or session.
 
 ---
 
+# 2026-12-02 — Home Screen icon opens as its own app (branch `fix-phone-link`, not released)
+
+The Home Screen icon opens without the address bar (user 2026-12-02, "like Gift Guide"), and still finds its Sheet with the empty storage an iPhone Home Screen app starts with.
+
+**State now**
+- Observed: `npm test` 208 of 208; `npm run build` clean.
+- Observed (`.forge/builder/name-icon/standalone-drive.mjs`, built page under vite preview, script.google.com answered by the drive): 20 of 20. Chromium with a real profile: the bare page links the file manifest; connected, it links the page's own manifest with start_url `…/receipt-logger/?connect=<script>`, Chrome reads it with no errors and reports no installability errors. WebKit as a Home Screen app (navigator.standalone): not-connected words for an icon; the saved `?connect=` address with empty storage gives the passcode box; sign in, Add a receipt, Close and Escape close it, links open outside, reopening stays connected; no console errors. `remote-setup/connect-drive.mjs` still 21 of 21 in both engines.
+- Not observed: a real iPhone or Android. Whether Safari reads a data: manifest is not known; if it does not, it uses the meta tags and the address it was added from, which also carries `?connect=`.
+
+**Shape**
+- `src/app-manifest.ts`: `MANIFEST` (equal to `public/manifest.webmanifest`, tested) and `appManifestHref(page, script)`: a data: manifest with whole addresses and start_url = page + `?connect=<script>`.
+- `src/client.ts` adds `<link rel="manifest">` itself after `connect()`: the data: one when connected (not for a src/config.ts script), else the file. index.html has no manifest link. CSP `manifest-src 'self' data:`.
+- index.html: `apple-mobile-web-app-capable`, `mobile-web-app-capable`, status bar style `default` (dark text on the light page; no viewport-fit=cover, so nothing runs under the status bar). Manifest `display: standalone`.
+- `src/screens.ts` `installed()` (display-mode standalone or navigator.standalone): the not-connected screen and the forget prompt say what to do with the icon, since a phone link cannot be opened inside the app.
+
+**Gotchas**
+- Chrome keeps the first manifest a page links to: a link in index.html changed later by script was ignored with a real profile (start-url-not-valid). So the link is added once, by script.
+- Chrome installs (standalone) only with a start_url in the manifest; without one Android makes a browser shortcut. A static start_url "./" would drop `?connect=` on iPhone, hence the per-household data: manifest.
+- Forgetting the Sheet inside the app lasts until the icon is opened next: it starts at its saved `?connect=` address again.
+
+---
+
 # 2026-12-02 — App name Bark & Budget and the Tibia Home Screen icon (branch `fix-phone-link`, not released)
 
 The page is called Bark & Budget (tab, passcode screens, iPhone `apple-mobile-web-app-title`, manifest name and short_name). The Sheet menu, repo, URL and Sheet name stay Receipt Logger.
@@ -18,8 +40,8 @@ The page is called Bark & Budget (tab, passcode screens, iPhone `apple-mobile-we
 - CSP gains `manifest-src 'self'` (default-src is 'none', so the manifest was otherwise blocked).
 
 **Gotchas**
-- The manifest has no `start_url` on purpose: iPhone Safari opens a manifest's start_url from the Home Screen, and "./" would drop `?connect=`, which a Home Screen icon needs (it starts with empty storage). Without it the icon opens the address it was added from, as before.
-- `display` is "browser", and there is no apple-mobile-web-app-capable: the page never asked for standalone, so the icon opens as before.
+- The manifest has no `start_url` on purpose: iPhone Safari opens a manifest's start_url from the Home Screen, and "./" would drop `?connect=`, which a Home Screen icon needs (it starts with empty storage). Without it the icon opens the address it was added from, as before. (Changed in the entry above: connected pages get a manifest whose start_url names the script.)
+- `display` is "browser", and there is no apple-mobile-web-app-capable: the page never asked for standalone, so the icon opens as before. (Changed in the entry above: standalone.)
 - An icon already on a Home Screen keeps its old name and picture until it is removed and added again.
 
 ---
