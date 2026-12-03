@@ -1,17 +1,47 @@
 // The one way the page talks to the script: call(action, payload). Screens never use fetch.
 // Holds the session token of this device and forgets it as soon as the script says SIGN_IN.
 import { APPS_SCRIPT_URL } from './config.ts';
-import { isScriptUrl, post, type ApiError } from './api.ts';
+import { post, type ApiError } from './api.ts';
+import { bareAddress, connect, forgetHousehold, type Connection, type Store } from './connect.ts';
 import type { Item, LearnedRule, PhotoEntry, Receipt, ReceiptInput } from './shared/receipts.js';
 import type { PaidBackRow } from './report.ts';
 import type { RawReading } from './phone-reading.ts';
 
 const SESSION_KEY = 'receipt-logger.session';
+
+function storage(): Store | null {
+  try { return localStorage; } catch { return null; }
+}
+const dropPhotos = () => { indexedDB.deleteDatabase('receipt-logger'); };
+
+// Which household script: the owner's phone link, kept on this device (src/connect.ts). This runs before anything
+// else reads the address or this device's storage, so a link to another household's Sheet clears the old one first.
+const connection: Connection = import.meta.env.DEV
+  ? { url: '', from: 'none', address: null, switched: false }
+  : connect(location.href, storage(), APPS_SCRIPT_URL, () => confirm(
+    'This link is for a different household Sheet than the one this device uses now.\n\n' +
+    'Switch to it? Receipts and photos this device has not sent yet are dropped. Only switch if the Sheet owner sent you this link.'));
+if (connection.switched) forgetHousehold(storage(), false, dropPhotos);
+if (connection.address !== null) history.replaceState(history.state, '', connection.address);
+
 // In "npm run dev" the script is the real code over fakes (dev/fake-backend.ts). The build drops that branch.
 // The page's own "?fake=mismatch" and so on picks what the fake reader answers.
-const URL_ = import.meta.env.DEV ? `${import.meta.env.BASE_URL}__fake${location.search}` : APPS_SCRIPT_URL;
+const URL_ = import.meta.env.DEV ? `${import.meta.env.BASE_URL}__fake${location.search}` : connection.url;
 
-export const isSetUp = import.meta.env.DEV || isScriptUrl(APPS_SCRIPT_URL);
+export const isSetUp = import.meta.env.DEV || connection.url !== '';
+/** This device can forget its household's Sheet (one set in src/config.ts cannot be). */
+export const canForget = !import.meta.env.DEV && connection.from !== 'config' && connection.from !== 'none';
+
+/** "Use another Sheet": forget the Sheet, the session and everything waiting, and open the bare page. */
+export function forgetSheet() {
+  let gone = false;
+  const go = () => { if (!gone) { gone = true; location.replace(bareAddress(location.href)); } };
+  forgetHousehold(storage(), true, () => {
+    const req = indexedDB.deleteDatabase('receipt-logger');
+    req.onsuccess = req.onerror = req.onblocked = go;
+  });
+  setTimeout(go, 2000); // no IndexedDB, or it never answers
+}
 
 export type SavedItem = Item & { receipt_id: string };
 export type ListData = { receipts: Receipt[]; items: SavedItem[]; photos: PhotoEntry[]; paid_back: PaidBackRow[]; categories: string[]; sheet_url: string;

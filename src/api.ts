@@ -12,10 +12,8 @@ export const CLIENT_ERRORS = {
   BAD_ENVELOPE: 'BAD_ENVELOPE',
 } as const;
 
-/** True once the placeholder has been replaced with a real-looking web app URL. */
-export function isScriptUrl(url: string): boolean {
-  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url.trim());
-}
+/** True once the placeholder has been replaced with a real-looking web app URL (src/shared/receipts.js). */
+export { isScriptUrl } from './shared/receipts.js';
 
 /** The request body: the DATA.md envelope as a JSON string. */
 export function buildEnvelope(session: string, action: string, payload: object = {}): string {

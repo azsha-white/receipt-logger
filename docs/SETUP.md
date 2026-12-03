@@ -1,6 +1,10 @@
-# Owner setup guide
+# Developer setup (with clasp)
 
-This guide is for **the owner**: whichever of you will hold the household's Google Sheet. The Sheet, the receipt photos and the small server program (an "Apps Script") live in the owner's Google account. The other person needs no Google account for this: both of you come in with one household passcode.
+**Setting up a household? Use [OWNER-SETUP.md](OWNER-SETUP.md) instead.** It needs only a browser: the owner copies the template Sheet, uses its **Receipt Logger** menu, and gets a phone link. No terminal, no clasp, and no new release of the page.
+
+This guide is the developer path: the same Sheet and script made from this repo with clasp, so you can push script changes from here. The end of this guide shows how the maintainer makes the template Sheet that owners copy.
+
+This path is for **the owner**: whichever of you will hold the household's Google Sheet. The Sheet, the receipt photos and the small server program (an "Apps Script") live in the owner's Google account. The other person needs no Google account for this: both of you come in with one household passcode.
 
 Do every step while signed in to **the owner's Google account**. It takes about 25 minutes. Nothing here costs money, and no Google Cloud project is needed.
 
@@ -32,7 +36,7 @@ What you need:
 4. A box says **Authorization required**. Click **Review permissions** and choose the owner's account.
    - You will see **"Google hasn't verified this app"**. This is expected: the app is yours, and only you are approving it. Click **Advanced**, then **Go to Receipt Logger (unsafe)**.
    - The next screen lists what the script may do: this one Sheet, only the Drive files it makes itself, connecting to outside services, and showing its menu. Click **Allow**.
-5. The **Execution log** ends with "Next: reload the Sheet, then menu Receipt Logger > Set passcode."
+5. The **Execution log** ends with "Next: Receipt Logger > 2. Set passcode." Reload the Sheet so the menu appears.
 
 If it says **"Setup stopped and changed nothing"**, a tab holds rows it does not know. Nothing was touched. Send the message to whoever looks after the program.
 
@@ -47,7 +51,7 @@ When you fix a store name, an item name or a category in a receipt the page read
 Do this part yourself, on your own computer, signed in to your own Google account (the one that owns the Sheet). Type the passcode yourself. Nobody else sees it, including anyone helping you set up: if someone is helping, they step away for these two minutes, and you never send it to them or paste it into a chat.
 
 1. Go back to the Sheet and reload it. After a few seconds a menu named **Receipt Logger** appears on the right of the menu bar.
-2. Click **Receipt Logger → Set passcode**. Type a passcode of at least 12 characters. Four random words work well, and the box suggests some.
+2. Click **Receipt Logger → 2. Set passcode**. Type a passcode of at least 12 characters. Four random words work well, and the box suggests some.
 3. Tell it to the other person in person, not in a message. It is not stored anywhere it could be read: if you forget it, set a new one the same way.
 
 Setting a new passcode signs every phone and computer out. Do that if a phone is lost.
@@ -60,11 +64,11 @@ Setting a new passcode signs every phone and computer out. Do that if a phone is
 
 Later, when the program changes, run `npm run gas:deploy` again. The URL stays the same.
 
-## Part 6. Put the URL into the page (3 minutes)
+## Part 6. Connect the phones (3 minutes)
 
-The URL is public by design: without the passcode it gives nothing away. It goes into `src/config.ts` in place of `PASTE_APPS_SCRIPT_URL_HERE`, keeping the single quotes. Whoever releases the page does this; never put the passcode there.
+In the Sheet click **Receipt Logger → 4. Phone link** and open that link on each phone, as in steps 5 and 6 of [OWNER-SETUP.md](OWNER-SETUP.md). The link is the page address with `#connect=` and your `/exec` URL; the page keeps the URL on that device and shows it as `?connect=` in the address bar, so a bookmark or Home Screen icon keeps it.
 
-The page at **https://azsha-white.github.io/receipt-logger/** shows the new URL about two minutes after that change reaches the `main` branch.
+Optional, for a page that every device should use without a link: put the URL into `src/config.ts` in place of `PASTE_APPS_SCRIPT_URL_HERE`, keeping the single quotes, and release. A phone link still wins over it. The URL is public by design: without the passcode it gives nothing away. Never put the passcode there.
 
 ## Part 7. Optional: let the other person look at the Sheet
 
@@ -96,7 +100,7 @@ Only real photos can show these, so please try each once and note what happened:
 
 ## First check on real devices: can the page reach the script?
 
-Do this as soon as Part 6's line is in `src/config.ts` on this computer, before anything else is built on top. In the terminal run `npm run build`, then `npx vite preview --host`. It prints a **Local** address for this computer and a **Network** address for phones on the same Wi-Fi.
+Do this as soon as Part 6 is done, before anything else is built on top. On this computer the preview needs the URL: open it with `#connect=` and the URL after the address, or put it in `src/config.ts`. In the terminal run `npm run build`, then `npx vite preview --host`. It prints a **Local** address for this computer and a **Network** address for phones on the same Wi-Fi.
 
 Open it on **iPhone Safari**, **Android Chrome** and **Chrome on a computer**, put in the passcode, and on each one:
 
@@ -141,10 +145,23 @@ This has not been tried yet. Keep the old Sheet until the new one has been check
 |---|---|---|
 | `gas:create` says the Apps Script API is not enabled | Part 1 not done, or on a different account | Redo Part 1 on the owner's account, wait 2 minutes, retry |
 | No **Receipt Logger** menu in the Sheet | The Sheet was not reloaded, or Part 3 was not done | Reload the Sheet and wait a few seconds |
-| The page says it is not connected to your Google Sheet yet | Part 6 not done, or the URL does not end in `/exec` | Check `src/config.ts` |
+| The page says it is not connected to your household's Google Sheet yet | That device has not opened the phone link, or the URL does not end in `/exec` | Open the phone link (Part 6) on it |
 | "That passcode is not right" | A typing slip, or no passcode set yet | Try again, or set a new one (Part 4) |
 | "Too many tries. Please wait" | More than 10 wrong tries in 15 minutes | Wait as long as it says. Devices already in keep working |
 | "Google sent something the page could not read" | The script is not approved or not deployed as a web app | Repeat Part 3 steps 3 and 4, then `npm run gas:deploy` |
 | "We could not read that one" on every photo | With a key: a wrong key, or the monthly limit reached. Without one: the photos are too dark, blurred or crumpled for the phone | Redo Part 8 steps 3 and 4, or look at the limit in the Anthropic console; or take the photo flat in good light. Typing by hand always works |
 | "Too many photos were read in the last hour" | More than 60 readings in an hour | Wait as long as it says, or type it in |
 | A message about a heading in a tab | Row 1 of that tab was changed | Change it back to what the message says. Sorting and filtering are fine; renaming or moving row 1 is not |
+
+---
+
+## Maintainer: the template Sheet
+
+Owners start from a copy of one template Sheet ([OWNER-SETUP.md](OWNER-SETUP.md) step 1). A copy takes the Sheet's script as it is at that moment, so refresh the template after every change to `apps-script/`. Copies made earlier keep their old script.
+
+1. Once: Part 1 above, `npm install` and `npm run gas:login`, on the maintainer's Google account.
+2. `npm run template`. The first run makes a Sheet named **Receipt Logger** with its own script and writes `.clasp.template.json` (its ids, kept out of git like `.clasp.json`). Every run copies `src/shared/receipts.js` into `apps-script/Shared.js` and pushes `apps-script/` into the template's script. It prints the Sheet's address and its copy link (`https://docs.google.com/spreadsheets/d/<id>/copy`).
+3. Once: open the Sheet, **Share → General access → Anyone with the link**, **Viewer**.
+4. Send the copy link with the guide, or put it in place of `<TEMPLATE_LINK>` in a copy of the guide you send. Do not commit it: this repo is public.
+
+Never run **Set up**, **Set passcode** or **Set reader key** in the template, and never deploy it: a copy would carry its tabs. **Set up** clears a passcode, devices or reader key that came with a copy, as a safety net, but not tabs or rows.

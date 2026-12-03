@@ -1,6 +1,6 @@
 // The screens: the list underneath, and what opens on top of it (add, form, receipt, saved).
 import { button, h, longDay, placeToast, shortDay, title, toast, today } from './dom.ts';
-import { CallError, isSetUp, isSignedIn, signIn } from './client.ts';
+import { CallError, canForget, forgetSheet, isSetUp, isSignedIn, signIn } from './client.ts';
 import {
   addPhotos, categories, catchUp, deletePhoto, deleteReceipt, draftFor, dropDraft, hasReplaced, isAllThereIs, isReading, isUnread, itemsOf, keepDraft, newId, onChange,
   itemsByReceipt, markPaidBack, photosOf, pictureOf, queue, readReceipt, readStateOf, rebase, receiptOf, refresh, retake, rows, S, saveDraft, typeInstead, undoPaidBack,
@@ -131,9 +131,14 @@ const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`
 
 // ---- come in
 
+const OWNER_GUIDE = 'https://github.com/azsha-white/receipt-logger/blob/main/docs/OWNER-SETUP.md';
+
 function lockScreen(): HTMLElement {
   if (!isSetUp) {
-    return h('main', { class: 'lockpage' }, tibia('peek', 'peek'), title('Our receipts'), h('p', {}, 'This page is not connected to your Google Sheet yet. The owner of the Sheet still has to finish the setup guide.'));
+    return h('main', { class: 'lockpage' }, tibia('peek', 'peek'), title('Our receipts'),
+      h('p', {}, 'This page is not connected to your household\u2019s Google Sheet yet.'),
+      h('p', {}, 'Open the phone link that the owner of the Sheet sent you. You only need it once on each phone or computer.'),
+      h('p', { class: 'quiet' }, 'Own the Sheet and setting it up? Follow the ', h('a', { href: OWNER_GUIDE, target: '_blank', rel: 'noopener noreferrer' }, 'owner setup guide'), '.'));
   }
   const problem = h('p', { class: 'err', id: 'codeerr', role: 'alert' }, asked ? 'Please put in the household passcode again.' : '');
   const code = h('input', { id: 'code', type: 'password', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
@@ -141,7 +146,10 @@ function lockScreen(): HTMLElement {
   const dog = tibia('peek', 'peek');
   const form = h('form', { class: 'lock' },
     title('Our receipts'), h('label', { for: 'code' }, 'Household passcode'), code, problem, enter,
-    h('p', { class: 'quiet' }, 'You only do this once on each phone or computer.'));
+    h('p', { class: 'quiet' }, 'You only do this once on each phone or computer.'),
+    canForget ? button('Connected to another Sheet?', 'link', () => {
+      if (confirm('Forget this household\u2019s Sheet on this device? Receipts and photos it has not sent yet are dropped. To come back, open the phone link from the Sheet owner again.')) forgetSheet();
+    }) : null);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!code.value.trim() || enter.disabled) return;

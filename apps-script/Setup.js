@@ -1,5 +1,5 @@
 /**
- * setup(): run once by the owner from the Apps Script editor (Run > setup).
+ * setup(): run once by the owner from the Sheet (Receipt Logger > Set up), or from the Apps Script editor (Run > setup).
  * Makes the tabs and the photo folder. A Sheet from the M0 version is brought up to date only if it holds nothing but
  * M0 test rows; any other row and it stops, changes nothing and says so. Running it again changes nothing.
  */
@@ -17,7 +17,11 @@ function setup() {
     throw new Error('Setup stopped and changed nothing. ' + problems.join(' '));
   }
 
-  // 2. Tabs.
+  // 2. A Sheet with no Receipts tab holds no household yet. Any passcode, devices or key in the script came with a copy
+  //    of someone else's Sheet (the template, say), so they go before this household starts.
+  if (plans[TAB_RECEIPTS] === 'create') forgetCopiedSecrets_(log);
+
+  // 3. Tabs.
   Object.keys(HEADERS).forEach(function (name) {
     if (plans[name] === 'keep') return;
     var sheet = plans[name] === 'create' ? ss.insertSheet(name) : ss.getSheetByName(name);
@@ -30,17 +34,17 @@ function setup() {
     log.push(name + (plans[name] === 'create' ? ': tab made.' : ': brought up to date.'));
   });
 
-  // 3. Settings: drop the keys of the M0 version, add the new ones, set the version.
+  // 4. Settings: drop the keys of the M0 version, add the new ones, set the version.
   if (plans[TAB_SETTINGS] === 'keep') updateSettings_(ss.getSheetByName(TAB_SETTINGS), log);
 
-  // 4. The empty "Sheet1" a new spreadsheet starts with.
+  // 5. The empty "Sheet1" a new spreadsheet starts with.
   var blank = ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) {
     ss.deleteSheet(blank);
     log.push('Removed the empty Sheet1 tab.');
   }
 
-  // 5. The photo folder.
+  // 6. The photo folder.
   if (!readText(settingsFromRows(openTab_(ss, TAB_SETTINGS).rows).photo_folder_id)) {
     var folder = Drive.Files.create({ name: 'Receipt Logger photos', mimeType: 'application/vnd.google-apps.folder' }, null, { fields: 'id' });
     setSetting_(ss.getSheetByName(TAB_SETTINGS), 'photo_folder_id', folder.id);
@@ -48,9 +52,18 @@ function setup() {
   }
 
   if (!log.length) log.push('Everything was already set up. Nothing changed.');
-  if (!readProp_(PROP_PASSCODE, null)) log.push('Next: reload the Sheet, then menu Receipt Logger > Set passcode.');
+  if (!readProp_(PROP_PASSCODE, null)) log.push('Next: Receipt Logger > 2. Set passcode.');
   log.forEach(function (line) { console.log(line); });
   return log.join('\n');
+}
+
+/** Clears every script property and the cached device list. Only for a Sheet with no household in it yet. */
+function forgetCopiedSecrets_(log) {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getKeys().length) return;
+  props.deleteAllProperties();
+  CacheService.getScriptCache().remove(CACHE_SESSIONS);
+  log.push('Cleared a passcode, devices or reader key that came with the copy. Set your own passcode next.');
 }
 
 /** What setup must do with a tab: create, rewrite or keep. Adds a plain sentence to problems when it must not touch it. */
@@ -119,11 +132,26 @@ function setSetting_(sheet, key, value) {
 
 // ---- the Sheet menu
 
+/** The owner's steps, in order (docs/OWNER-SETUP.md). A simple trigger: it runs before the script is approved. */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Receipt Logger')
-    .addItem('Set passcode', 'menuSetPasscode')
+    .addItem('1. Set up', 'menuSetup')
+    .addItem('2. Set passcode', 'menuSetPasscode')
+    .addItem('3. How to publish', 'menuPublishSteps')
+    .addItem('4. Phone link', 'menuPhoneLink')
+    .addSeparator()
     .addItem('Set reader key', 'menuSetReaderKey')
     .addToUi();
+}
+
+/** setup() from the menu: the same tabs and folder, with what it did in a box instead of the editor's log. */
+function menuSetup() {
+  var ui = SpreadsheetApp.getUi();
+  try {
+    ui.alert(setup());
+  } catch (err) {
+    ui.alert(err && err.message ? err.message : String(err));
+  }
 }
 
 /** Typed into a prompt, never into a cell. Setting a new one signs every phone and computer out. */
@@ -138,7 +166,7 @@ function menuSetPasscode() {
     if (answer.getSelectedButton() !== ui.Button.OK) return;
     problem = setPasscode_(answer.getResponseText());
     if (!problem) {
-      ui.alert('The passcode is set. Tell it to each other in person, not in a message.');
+      ui.alert('The passcode is set. Tell it to each other in person, not in a message.\n\nNext, if the script is not published yet: Receipt Logger > 3. How to publish.');
       return;
     }
   }
@@ -159,4 +187,116 @@ function menuSetReaderKey() {
       return;
     }
   }
+}
+
+// ---- publishing, and the phone link
+
+var PROP_WEB_APP_URL = 'WEB_APP_URL';
+
+/** The clicks that publish the script as the web app. Google keeps them in the editor, so the menu can only list them. */
+var PUBLISH_STEPS = [
+  'Publish the script once, so the phones can reach it:',
+  '',
+  '1. In the Sheet\'s menu bar click Extensions > Apps Script. The script opens in a new tab.',
+  '2. Click the blue Deploy button (top right), then New deployment.',
+  '3. Next to "Select type" click the gear, then Web app.',
+  '4. Execute as: Me. Who has access: Anyone (not "Anyone with Google account").',
+  '5. Click Deploy. If Google asks, click Authorize access and allow it as before.',
+  '6. Click Done and close that tab.',
+  '',
+  'Then come back here: Receipt Logger > 4. Phone link.'
+].join('\n');
+
+function menuPublishSteps() {
+  SpreadsheetApp.getUi().alert(PUBLISH_STEPS);
+}
+
+/**
+ * The web app address: what Google says this script is deployed at, else the one the owner pasted, else ''.
+ * Google can name the test address (/dev) instead, which is no use to a phone, so only an /exec address counts.
+ */
+function webAppUrl_() {
+  var url = '';
+  try {
+    var service = ScriptApp.getService();
+    url = service && service.getUrl ? String(service.getUrl() || '') : '';
+  } catch (err) {
+    url = '';
+  }
+  if (isScriptUrl(url)) {
+    url = url.trim();
+    if (readProp_(PROP_WEB_APP_URL, '') !== url) writeProp_(PROP_WEB_APP_URL, url);
+    return url;
+  }
+  var kept = readProp_(PROP_WEB_APP_URL, '');
+  return isScriptUrl(kept) ? kept : '';
+}
+
+/** '' when the script answers at this address like a published web app (SIGN_IN to a stranger), else what to check. */
+function checkWebApp_(url) {
+  var problem = 'This address did not answer as the published script. In the script, Deploy > Manage deployments should show ' +
+    'Web app, Execute as: Me, Who has access: Anyone. The link may still work: try it on a phone.';
+  try {
+    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() !== 200) return problem;
+    var body = JSON.parse(res.getContentText());
+    return body && body.ok === false && body.error && body.error.code === 'SIGN_IN' ? '' : problem;
+  } catch (err) {
+    return problem;
+  }
+}
+
+/** Shows the phone link with a Copy button. Says which step is missing if one is. */
+function menuPhoneLink() {
+  var ui = SpreadsheetApp.getUi();
+  if (!spreadsheet_().getSheetByName(TAB_RECEIPTS)) {
+    ui.alert('Do step 1 first: Receipt Logger > 1. Set up.');
+    return;
+  }
+  if (!readProp_(PROP_PASSCODE, null)) {
+    ui.alert('Do step 2 first: Receipt Logger > 2. Set passcode.');
+    return;
+  }
+  var url = webAppUrl_();
+  var problem = '';
+  while (!url) {
+    var answer = ui.prompt('Phone link',
+      (problem ? problem + '\n\n' : '') + 'The script is not published yet, or Google did not say where. Do Receipt Logger > 3. How to publish.\n\n' +
+      'Already published? Paste the Web app URL here. In the script: Deploy > Manage deployments, then Copy under Web app URL. ' +
+      'It starts with https://script.google.com/ and ends with /exec.', ui.ButtonSet.OK_CANCEL);
+    if (answer.getSelectedButton() !== ui.Button.OK) return;
+    var pasted = answer.getResponseText().trim();
+    if (isScriptUrl(pasted)) {
+      writeProp_(PROP_WEB_APP_URL, pasted);
+      url = pasted;
+    } else {
+      problem = 'That is not a Web app URL. It ends with /exec (an address ending in /dev is only for testing).';
+    }
+  }
+  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url), checkWebApp_(url))).setWidth(480).setHeight(330);
+  ui.showModalDialog(html, 'Phone link');
+}
+
+function escapeHtml_(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** The dialog: the link, a Copy button, and what to do with it. */
+function phoneLinkHtml_(link, problem) {
+  return '<div style="font:14px/1.45 Arial,sans-serif;color:#202124">' +
+    (problem ? '<p style="color:#b3261e">' + escapeHtml_(problem) + '</p>' : '') +
+    '<p>Open this link on your phone and put in the passcode. Then send the link to the other person in a private message. ' +
+    'Tell each other the passcode in person, never in a message.</p>' +
+    '<input id="link" readonly value="' + escapeHtml_(link) + '" style="width:100%;box-sizing:border-box;padding:8px;font-size:13px" onclick="this.select()">' +
+    '<p><button id="copy" style="padding:8px 18px;font-size:14px">Copy</button> <span id="said" role="status"></span></p>' +
+    '<p style="color:#5f6368">On an iPhone: open the link in Safari first, then Share > Add to Home Screen.</p>' +
+    '<script>(function () {' +
+    'var box = document.getElementById("link"), said = document.getElementById("said");' +
+    'document.getElementById("copy").onclick = function () {' +
+    'box.select(); var ok = false; try { ok = document.execCommand("copy"); } catch (e) {}' +
+    'if (ok) { said.textContent = "Copied."; return; }' +
+    'if (navigator.clipboard) navigator.clipboard.writeText(box.value).then(function () { said.textContent = "Copied."; }, function () { said.textContent = "Press Ctrl+C to copy."; });' +
+    'else said.textContent = "Press Ctrl+C to copy.";' +
+    '};' +
+    '})();</script></div>';
 }

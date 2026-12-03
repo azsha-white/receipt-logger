@@ -5,6 +5,16 @@ the new version number. Versions follow x.y.z: `patch` for fixes, `minor` for ne
 need the owner to redo setup.
 
 ## Unreleased
+- Owners set up from a link: copy the template Sheet, then **Receipt Logger → 1. Set up, 2. Set passcode, 3. How to
+  publish, 4. Phone link**. No terminal, no clasp, and no new release for each household (`docs/OWNER-SETUP.md`).
+- **Phone link** shows the household's link to the page, with a Copy button, and says which step is missing if the
+  script is not set up, has no passcode or is not published yet. The passcode is never in the link.
+- The page connects from the phone link and remembers it on that device, also after a reload, an update or from the
+  Home Screen. A link to another household asks before switching; **Connected to another Sheet?** on the passcode
+  screen forgets it. The page no longer needs the script address built in.
+- Set up clears a passcode, devices or reader key that came with a copied Sheet.
+- `npm run template` makes and refreshes the template Sheet (maintainer, `docs/SETUP.md`).
+- `npm run release` works on Windows again (the commit message was split), and `--no-push` tries it without pushing.
 
 ## v0.2.0 — 2026-12-03
 - One page instead of the M0 checks: the list of receipts, with **Add a receipt** always in reach.

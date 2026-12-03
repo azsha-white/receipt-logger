@@ -166,7 +166,19 @@ export function makeGoogle() {
     requests: [] as { headers: Record<string, string>; body: ReadRequest }[],
     reply: (_body: ReadRequest, _n: number): ReadReply => readerSays(GOOD_READING),
   };
-  const ui = { prompts: [] as string[], alerts: [] as string[], answers: [] as (string | null)[] };
+  const ui = { prompts: [] as string[], alerts: [] as string[], answers: [] as (string | null)[], menu: [] as string[], dialogs: [] as { title: string; html: string }[] };
+  /**
+   * The web app. `deployedAt`: where it really answers, as Anyone. `url`: what ScriptApp.getService().getUrl() says, which
+   * can be null, the test address (/dev) or something else.
+   */
+  const service = {
+    deployedAt: '',
+    url: null as string | null,
+    getUrlThrows: false,
+    answer: (url: string): { code: number; text: string } => (service.deployedAt !== '' && url === service.deployedAt
+      ? { code: 200, text: (ctx as unknown as { doGet: () => { text: string } }).doGet().text }
+      : { code: 404, text: '<html>Sorry, unable to open the file at this time.</html>' }),
+  };
   const signed = (b: Uint8Array) => Array.from(b, (n) => (n > 127 ? n - 256 : n));
   const raw = (bytes: number[]) => Buffer.from(bytes.map((n) => n & 255));
 
@@ -177,11 +189,12 @@ export function makeGoogle() {
       getActiveSpreadsheet: () => ss,
       flush: () => undefined,
       getUi: () => {
-        const menu = { addItem: () => menu, addToUi: () => undefined };
+        const menu = { addItem: (name: string, fn: string) => { ui.menu.push(name + ' = ' + fn); return menu; }, addSeparator: () => menu, addToUi: () => undefined };
         return {
           Button: { OK: 'OK', CANCEL: 'CANCEL' }, ButtonSet: { OK_CANCEL: 'OK_CANCEL' },
           createMenu: () => menu,
           alert: (m: string) => { ui.alerts.push(m); },
+          showModalDialog: (out: { html: string }, title: string) => { ui.dialogs.push({ title, html: out.html }); },
           prompt: (_title: string, text: string) => {
             ui.prompts.push(text);
             const a = ui.answers.shift() ?? null;
@@ -197,6 +210,9 @@ export function makeGoogle() {
           if (v.length > 9000) throw new Error('Argument too large: value');
           props.set(k, v);
         },
+        getKeys: () => [...props.keys()],
+        deleteProperty: (k: string) => { props.delete(k); },
+        deleteAllProperties: () => { props.clear(); },
       }),
     },
     CacheService: {
@@ -252,7 +268,13 @@ export function makeGoogle() {
         },
       },
     },
-    ScriptApp: { getOAuthToken: () => 'fake-oauth' },
+    ScriptApp: {
+      getOAuthToken: () => 'fake-oauth',
+      getService: () => ({ getUrl: () => { if (service.getUrlThrows) throw new Error('You do not have permission to call ScriptApp.getService'); return service.url; } }),
+    },
+    HtmlService: {
+      createHtmlOutput: (html: string) => { const out = { html, setWidth: () => out, setHeight: () => out }; return out; },
+    },
     UrlFetchApp: {
       fetch: (url: string, options?: { headers?: Record<string, string>; payload?: string }) => {
         if (lock.held) throw new Error('UrlFetchApp called while the lock is held');
@@ -262,6 +284,11 @@ export function makeGoogle() {
           reader.requests.push({ headers: options?.headers ?? {}, body });
           const answer = reader.reply(body, reader.requests.length); // may throw, like a timeout
           return { getResponseCode: () => answer.code, getContentText: () => JSON.stringify(answer.json) };
+        }
+        if (url.startsWith('https://script.google.com/')) {
+          log.push('webapp.fetch');
+          const a = service.answer(url);
+          return { getResponseCode: () => a.code, getContentText: () => a.text };
         }
         log.push('drive.media');
         const f = files.find((x) => x.id === /files\/([^?]+)/.exec(url)?.[1]);
@@ -285,7 +312,7 @@ export function makeGoogle() {
     if (!s) throw new Error('No tab ' + n);
     return s;
   };
-  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, zones, makeDate, postText, call };
+  return { gas, ctx, ss, sheets, tab, log, hooks, clock, now, props, propReads, cache, files, lock, reader, ui, service, zones, makeDate, postText, call };
 }
 
 export type FakeGoogle = ReturnType<typeof makeGoogle>;

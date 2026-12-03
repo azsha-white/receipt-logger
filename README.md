@@ -16,7 +16,7 @@ saving is never blocked by prices that do not add up.
 | API | `apps-script/` | Google Apps Script web app bound to the Sheet, runs as the Sheet's owner; deployed by the owner with `npm run gas:deploy` |
 | Record | the owner's Google Sheet | photos in a private Drive folder the script makes |
 
-Owner setup (Google Sheet, Apps Script, passcode) is in [docs/SETUP.md](docs/SETUP.md).
+Setting up a household (copy the Sheet, set a passcode, send the phone link): [docs/OWNER-SETUP.md](docs/OWNER-SETUP.md). The developer path with clasp, and how the template Sheet is made: [docs/SETUP.md](docs/SETUP.md).
 
 ## Versions and updates
 

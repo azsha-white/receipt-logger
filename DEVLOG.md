@@ -1,4 +1,29 @@
-# DEVLOG
+# DEVL# 2026-12-02 — Owner sets up from a link (branch `remote-setup`, not released)
+
+Sarah and Michael set up alone from a link and `docs/OWNER-SETUP.md`: copy the template Sheet, then the menu Receipt Logger > 1. Set up, 2. Set passcode, 3. How to publish, 4. Phone link. The phone link is `https://azsha-white.github.io/receipt-logger/#connect=<their /exec URL>`.
+
+**State now**
+- Observed: `npm test` 189 of 189 (new: `test/connect.test.ts` 11, `test/owner-setup.test.ts` 12); `tsc --noEmit` and `npm run build` clean.
+- Observed (built page under vite preview, script.google.com answered by the drive, `.forge/builder/remote-setup/connect-drive.mjs`): 21 of 21 in headless Chromium and 21 of 21 in Playwright WebKit. Link connects and moves to `?connect=`; reload, Update reload and the bare page stay connected; a fresh profile at the `?connect=` address connects; junk links refused; another household asks; forgetting works; no CSP errors.
+- Observed: `node scripts/release.mjs patch --no-push` in a scratch clone of main made "Release v0.2.1" and tag v0.2.1 on Windows, pushed nothing.
+- Not observed: anything in a real Google account (the copy, the menu before approval, `ScriptApp.getService().getUrl()`, UrlFetchApp to its own /exec, the Copy button in the dialog) or on a real iPhone Home Screen. List in `.forge/builder/remote-setup/HANDOFF.md`.
+
+**Shape**
+- `src/connect.ts` (pure): `connect(href, store, config, askSwitch)`. Order: valid `#connect=` link, then localStorage `receipt-logger.script`, then `?connect=`, then `src/config.ts` (placeholder kept). The address becomes `?connect=<url>` (not the hash: the hash is the router's) so a bookmark or Home Screen icon carries it; iOS Home Screen apps start with empty storage. `forgetHousehold` clears `receipt-logger.*` and the photo database when switching or forgetting.
+- `isScriptUrl` and `phoneLink` live in `src/shared/receipts.js` (so in `Shared.js` too). Workspace `/a/macros/<domain>/s/` addresses are accepted; `/dev` is not.
+- `Setup.js`: numbered menu; `menuPhoneLink` checks Receipts tab, passcode, then the address: `getService().getUrl()` if it is an /exec, else the `WEB_APP_URL` property, else a prompt to paste it. It fetches the address and warns (does not block) unless it answers SIGN_IN. `setup` clears all script properties when it creates the Receipts tab (a copy may carry the template's).
+- `scripts/template.mjs` (`npm run template`): clasp `--project .clasp.template.json`; ids stay out of git.
+- `scripts/release.mjs`: shell only for npm on Windows; git gets its arguments untouched. `--no-push`.
+
+**Gotchas**
+- Owners who copied the template get no Apps Script updates; only a new copy or pasting code would bring one.
+- Never run Set up or Set passcode in the template.
+- IndexedDB delete is blocked by an open connection: `queue.ts` now closes on `versionchange`.
+- In bash, `mklink` through `cmd //c` loses its switches; make the junction with PowerShell `New-Item -ItemType Junction`, and remove it with `cmd /c rmdir` (never `rm -rf`).
+
+---
+
+OG
 
 Newest entry on top. One entry per finished feature or session.
 

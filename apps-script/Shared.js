@@ -601,3 +601,25 @@ function learnedChanges(read, saved, rules) {
   });
   return ops;
 }
+
+// ---- connecting a phone to the household's script
+
+/** The household page. Every phone link points here. */
+const PAGE_URL = 'https://azsha-white.github.io/receipt-logger/';
+
+/**
+ * True for a deployed Apps Script web app address and nothing else: https://script.google.com/macros/s/<id>/exec,
+ * or the same under /a/macros/<domain>/ for a Google Workspace account.
+ * @param {unknown} url
+ */
+function isScriptUrl(url) {
+  return typeof url === 'string' && /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(url.trim());
+}
+
+/**
+ * The link the owner sends to each phone: it opens the page and connects it to this script.
+ * @param {string} scriptUrl a web app address that passed isScriptUrl
+ */
+function phoneLink(scriptUrl) {
+  return PAGE_URL + '#connect=' + scriptUrl.trim();
+}

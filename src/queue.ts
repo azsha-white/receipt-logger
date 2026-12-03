@@ -141,7 +141,11 @@ export function browserStore(): QueueStore {
   const open = () => (opening ??= new Promise<IDBDatabase>((done, fail) => {
     const req = indexedDB.open('receipt-logger', 1);
     req.onupgradeneeded = () => { req.result.createObjectStore('photos', { keyPath: 'photo_id' }); };
-    req.onsuccess = () => done(req.result);
+    req.onsuccess = () => {
+      // "Use another Sheet" deletes this database: let go of it, and open it afresh if it is needed again.
+      req.result.onversionchange = () => { req.result.close(); opening = null; };
+      done(req.result);
+    };
     req.onerror = () => fail(req.error);
   }));
   const run = async <T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {

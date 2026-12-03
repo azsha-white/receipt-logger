@@ -1,7 +1,9 @@
-// Public settings for the web page. The script address is public by design (anyone can see it in the page source), so it
-// lives in the repo. Secrets never go here: the household passcode is checked by the script and is not in the page.
+// Public settings for the web page. Secrets never go here: the household passcode is checked by the script and is not in
+// the page.
 //
-// The owner pastes the real value in after setup (docs/SETUP.md). Until then the page says it is not set up yet.
+// Households do not use this: the owner's phone link (Receipt Logger > Phone link in the Sheet) connects each phone,
+// and the page keeps that on the phone (src/connect.ts). A developer may paste a script address here for their own
+// build; a phone link still wins over it.
 
-/** Apps Script web app URL, printed by `npm run gas:deploy`. Starts with https://script.google.com/macros/s/ and ends in /exec */
+/** Apps Script web app URL. Starts with https://script.google.com/macros/s/ and ends in /exec */
 export const APPS_SCRIPT_URL = 'PASTE_APPS_SCRIPT_URL_HERE';

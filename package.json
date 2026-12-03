@@ -15,7 +15,8 @@
     "gas:create": "node scripts/clasp-create.mjs",
     "gas:push": "npm run sync-shared && clasp push --force",
     "gas:deploy": "node scripts/clasp-deploy.mjs",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "template": "node scripts/template.mjs"
   },
   "devDependencies": {
     "@google/clasp": "^3.4.1",

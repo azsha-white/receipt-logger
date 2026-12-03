@@ -14,6 +14,9 @@ dist/
 
 # Credentials and environment files
 .clasprc.json
+# Script and Sheet ids of the maintainer's own projects (not secret, but not for a public repo)
+.clasp.json
+.clasp.template.json
 .env*
 *.vars
 *.pem
