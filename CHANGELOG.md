@@ -6,9 +6,10 @@ need the owner to redo setup.
 
 ## Unreleased
 - **Phone link** no longer hands out a dead address. In a copied Sheet, Google can name an address that is not the
-  deployment and answers "page not found". The link is shown only for an address that answered like the script; else
-  it asks for the **Web app URL** from **Deploy > Manage deployments**, checks it, keeps it, and refuses one that does
-  not answer. A kept address that stopped answering is asked for again. **3. How to publish** and the owner guide say
+  deployment and answers "page not found". An address the Sheet found itself gives a link only if it answered like the
+  script; else it asks for the **Web app URL** from **Deploy > Manage deployments** and keeps it. A pasted address
+  that cannot be checked is still shown, with a line saying what to check if the phone is not connected; a wrongly
+  shaped or /dev address is refused. A kept address that stopped answering is asked for again. **3. How to publish** and the owner guide say
   to copy the Web app URL after Deploy.
 
 ## v0.3.0 — 2026-12-03

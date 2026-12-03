@@ -274,9 +274,15 @@ function answersLikeUs_(url) {
   }
 }
 
+/** Shown with the link when the owner pasted an address the Sheet could not check (see menuPhoneLink). */
+var UNCHECKED_NOTE = 'Could not check this address from the Sheet. Open the link on your phone; if it says not connected, ' +
+  'check Deploy > Manage deployments: Who has access must be Anyone.';
+
 /**
- * Shows the phone link with a Copy button, only for an address that answered like this script. Says which step is
- * missing if one is. When no known address answers, it asks for the Web app URL, checks it and keeps it.
+ * Shows the phone link with a Copy button. Says which step is missing if one is. An address the script found itself
+ * (kept, or Google's) gives a link only if it answered like this script. When none does, it asks for the Web app URL.
+ * A pasted address of the right shape is kept and shown even if the check fails, with UNCHECKED_NOTE: a fetch from the
+ * script to its own /exec is not proven to work, and the owner copied it from Manage deployments.
  */
 function menuPhoneLink() {
   var ui = SpreadsheetApp.getUi();
@@ -296,6 +302,7 @@ function menuPhoneLink() {
   var problem = tried.length
     ? 'The address this Sheet knows did not answer as the published script, so there is no link yet.'
     : '';
+  var note = '';
   while (!url) {
     var answer = ui.prompt('Phone link',
       (problem ? problem + '\n\n' : '') + 'Paste the Web app URL. ' + WEB_APP_URL_CLICKS + '\n\n' +
@@ -304,15 +311,13 @@ function menuPhoneLink() {
     var pasted = answer.getResponseText().trim();
     if (!isScriptUrl(pasted)) {
       problem = 'That is not a Web app URL. It ends with /exec (an address ending in /dev is only for testing).';
-    } else if (!answersLikeUs_(pasted)) {
-      problem = 'That address did not answer as this script, so there is no link yet. Deploy > Manage deployments ' +
-        'should show Web app, Execute as: Me, Who has access: Anyone. Copy the Web app URL from there.';
     } else {
       url = pasted;
+      if (tried.indexOf(pasted) >= 0 || !answersLikeUs_(pasted)) note = UNCHECKED_NOTE;
     }
   }
   if (readProp_(PROP_WEB_APP_URL, '') !== url) writeProp_(PROP_WEB_APP_URL, url);
-  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url))).setWidth(480).setHeight(300);
+  var html = HtmlService.createHtmlOutput(phoneLinkHtml_(phoneLink(url), note)).setWidth(480).setHeight(note ? 360 : 300);
   ui.showModalDialog(html, 'Phone link');
 }
 
@@ -320,9 +325,10 @@ function escapeHtml_(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** The dialog: the link, a Copy button, and what to do with it. */
-function phoneLinkHtml_(link) {
+/** The dialog: the link, a Copy button, and what to do with it. note: one calm line above the link, or ''. */
+function phoneLinkHtml_(link, note) {
   return '<div style="font:14px/1.45 Arial,sans-serif;color:#202124">' +
+    (note ? '<p>' + escapeHtml_(note) + '</p>' : '') +
     '<p>Open this link on your phone and put in the passcode. Then send the link to the other person in a private message. ' +
     'Tell each other the passcode in person, never in a message.</p>' +
     '<input id="link" readonly value="' + escapeHtml_(link) + '" style="width:100%;box-sizing:border-box;padding:8px;font-size:13px" onclick="this.select()">' +

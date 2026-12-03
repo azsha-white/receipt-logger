@@ -9,11 +9,11 @@ Newest entry on top. One entry per finished feature or session.
 On a real copy of the template, `ScriptApp.getService().getUrl()` gave an /exec address (a shorter id) that is not the deployment and answers 404, so 4. Phone link handed out a dead link with a red warning. The real Web app URL from Manage deployments answered POST whoami with SIGN_IN.
 
 **State now**
-- Observed: `npm test` 196 of 196 (owner-setup: Google's address dead asks to paste; pasted good gives the link; pasted bad is refused and not kept; a kept address that stopped answering is asked for again; signed-in-only access gives no link); `npm run build` clean.
-- Not observed: the new check against a real deployment (UrlFetchApp POST to its own /exec, following Google's redirect). If Google ever answers that fetch differently, owners get no link at all, only the paste box.
+- Observed: `npm test` 197 of 197 (owner-setup: Google's address dead asks to paste; a pasted address that answers gives the link; a pasted one that cannot be checked gives the link with the calm note; wrongly shaped or /dev pasted is refused and not kept; a kept address that stopped answering is asked for again); `npm run build` and `tsc --noEmit` clean.
+- Not observed: the check against a real deployment (UrlFetchApp POST to its own /exec, following Google's redirect). That is why a pasted address is never refused for failing it.
 
 **Shape**
-- `Setup.js` `menuPhoneLink`: tries the kept `WEB_APP_URL`, then getService's /exec, each with `answersLikeUs_` (POST `{"action":"whoami"}` as text/plain, must answer SIGN_IN). The first that answers is kept and shown. None: a prompt with the Manage deployments clicks; a pasted address must be an /exec and must answer, else it is refused and not kept. The dialog never shows a warning; a failure shows no link.
+- `Setup.js` `menuPhoneLink`: tries the kept `WEB_APP_URL`, then getService's /exec, each with `answersLikeUs_` (POST `{"action":"whoami"}` as text/plain, must answer SIGN_IN). The first that answers is kept and shown. None: a prompt with the Manage deployments clicks; a pasted address must be an /exec (else refused, not kept); if it does not answer it is still kept and shown with one calm line (UNCHECKED_NOTE). Addresses the script found itself stay strict: no answer, no link.
 - 3. How to publish and OWNER-SETUP step 4 say to copy the Web app URL after Deploy. `dev/fake-google.ts` answers POST through doPost and records `service.requests`.
 
 **Gotchas**

@@ -48,7 +48,7 @@ This lets the phones reach your Sheet. **Receipt Logger > 3. How to publish** sh
 4. Send the link to yourself (an email to yourself works) and open it on **your phone**. Put in the passcode. You should see the list of receipts, empty for now.
 5. Send the link to the other person in a private message. Tell them the passcode in person.
 
-The link is shown only once the address has answered like your script. If it says the address "did not answer", check **Deploy > Manage deployments**: **Web app**, **Execute as: Me**, **Who has access: Anyone**. Copy the **Web app URL** from there and paste it.
+If it says the address "did not answer", copy the **Web app URL** from **Deploy > Manage deployments** and paste it. If the link box says it "could not check this address", open the link on your phone anyway; if the page says it is not connected, **Who has access** must be **Anyone**.
 
 ## 6. Put it on each phone's Home Screen
 

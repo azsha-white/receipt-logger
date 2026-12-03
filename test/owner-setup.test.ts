@@ -144,6 +144,7 @@ function shownLink(g: FakeGoogle): string {
   assert.doesNotMatch(d.html, /did not answer|b3261e/);
   return /value="([^"]+)"/.exec(d.html)![1]!;
 }
+const NOTE = /Could not check this address from the Sheet\. Open the link on your phone; if it says not connected, check Deploy &gt; Manage deployments: Who has access must be Anyone\./;
 const kept = (g: FakeGoogle) => JSON.parse(g.props.get('WEB_APP_URL') ?? 'null') as string | null;
 
 test('Phone link, published: Google\'s address answers, so the link opens the page connected to this script, with a Copy button', () => {
@@ -174,6 +175,7 @@ test('Phone link: Google\'s address is dead (seen on a real copy), so it asks fo
   assert.match(g.ui.prompts[0]!, /did not answer as the published script, so there is no link yet/);
   assert.match(g.ui.prompts[0]!, /Extensions > Apps Script, then Deploy > Manage deployments.*Copy under Web app URL/);
   assert.equal(shownLink(g), phoneLink(EXEC));
+  assert.doesNotMatch(g.ui.dialogs.at(-1)!.html, NOTE);
   assert.ok(!g.ui.dialogs.some((d) => d.html.includes(encodeURIComponent(DEAD)) || d.html.includes(DEAD)));
   assert.equal(kept(g), EXEC);
   // Next time the pasted address wins over Google's, and nothing is asked.
@@ -182,27 +184,55 @@ test('Phone link: Google\'s address is dead (seen on a real copy), so it asks fo
   assert.equal(shownLink(g), phoneLink(EXEC));
 });
 
-test('Phone link: a pasted address that does not answer like this script is refused, not kept, and gives no link', () => {
+test('Phone link: a pasted address of the right shape that the Sheet cannot check is kept and shown, with one calm line', () => {
+  const g = ownerCopy();
+  g.service.url = DEAD;
+  g.service.deployedAt = EXEC; // the pasted OTHER does not answer the fetch, as if a fetch to its own /exec never works
+  g.ui.answers = [OTHER];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 1);
+  assert.equal(shownLink(g), phoneLink(OTHER));
+  assert.match(g.ui.dialogs.at(-1)!.html, NOTE);
+  assert.equal(kept(g), OTHER);
+  assert.ok(g.service.requests.some((r) => r.url === OTHER), 'it did try to check it');
+  // What the script found itself stays strict: next time the kept address is checked again, and asked for when it fails.
+  g.ui.answers = [null];
+  g.gas.menuPhoneLink();
+  assert.equal(g.ui.prompts.length, 2);
+  assert.match(g.ui.prompts[1]!, /did not answer as the published script, so there is no link yet/);
+  assert.equal(g.ui.dialogs.length, 1);
+});
+
+test('Phone link: a wrongly shaped or test address is refused and not kept; a checked one has no note', () => {
   const g = ownerCopy();
   g.service.url = DEAD;
   g.service.deployedAt = EXEC;
-  g.ui.answers = [OTHER, null];
+  g.ui.answers = [DEV, 'https://evil.example/macros/s/FAKE-x/exec', 'script.google.com/macros/s/FAKE-x/exec', null];
   g.gas.menuPhoneLink();
-  assert.equal(g.ui.prompts.length, 2);
-  assert.match(g.ui.prompts[1]!, /That address did not answer as this script, so there is no link yet.*Who has access: Anyone/);
+  assert.equal(g.ui.prompts.length, 4);
+  for (const p of g.ui.prompts.slice(1)) assert.match(p, /That is not a Web app URL\. It ends with \/exec/);
   assert.equal(g.ui.dialogs.length, 0);
   assert.equal(kept(g), null);
+  g.ui.answers = [EXEC];
+  g.gas.menuPhoneLink();
+  assert.equal(shownLink(g), phoneLink(EXEC));
+  assert.doesNotMatch(g.ui.dialogs.at(-1)!.html, NOTE);
 });
 
-test('Phone link, deployed for signed-in Google accounts only: nothing answers SIGN_IN, so no link at all', () => {
+test('Phone link, deployed for signed-in Google accounts only: Google\'s address gives no link by itself; pasted, it shows with the note', () => {
   const g = ownerCopy();
   g.service.url = EXEC; // the fetch gets a Google sign-in page, not our answer
-  g.ui.answers = [EXEC, null];
+  g.ui.answers = [null];
   g.gas.menuPhoneLink();
-  assert.equal(g.ui.prompts.length, 2);
-  assert.match(g.ui.prompts[1]!, /That address did not answer/);
+  assert.equal(g.ui.prompts.length, 1);
+  assert.match(g.ui.prompts[0]!, /did not answer/);
   assert.equal(g.ui.dialogs.length, 0);
-  assert.ok(g.log.includes('webapp.fetch'));
+  const fetches = g.service.requests.length;
+  g.ui.answers = [EXEC];
+  g.gas.menuPhoneLink();
+  assert.equal(shownLink(g), phoneLink(EXEC));
+  assert.match(g.ui.dialogs.at(-1)!.html, NOTE);
+  assert.equal(g.service.requests.length, fetches + 1, 'the pasted address, just checked, is not fetched again');
 });
 
 test('Phone link, not published yet: it asks for the Web app URL, refuses a test address, and keeps a good one', () => {
@@ -257,7 +287,8 @@ test('Phone link: Cancel shows nothing', () => {
 });
 
 test('the dialog escapes what it shows', () => {
-  const html = makeGoogle().gas.phoneLinkHtml_('x"><script>alert(1)</script>');
+  const html = makeGoogle().gas.phoneLinkHtml_('x"><script>alert(1)</script>', '<b>');
   assert.ok(!html.includes('"><script>alert'));
   assert.ok(html.includes('x&quot;&gt;&lt;script&gt;'));
+  assert.ok(html.includes('&lt;b&gt;'));
 });
