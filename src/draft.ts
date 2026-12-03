@@ -30,6 +30,8 @@ export type Draft = {
   sent: string[];
   /** A date this device read from 0s printed faintly (read as 8 or 9) and put right: shown marked until typed over. */
   date_check?: string;
+  /** The total as read from the photo, while that reading is not saved yet: only that total can be called misread. */
+  total_read?: string;
 };
 
 export const blankItem = (rows: { category: string }[]): DraftItem =>
@@ -84,6 +86,7 @@ export function draftOf(r: Receipt, items: SavedItem[]): Draft {
       : [blankItem([])],
     rest: { for: r.for, paid_by: r.paid_by, split_how: r.split_how, michael_cents: r.michael_cents, source: r.source },
     payer_set: r.paid_by !== '', read_at: readingOf(r), based_on: r.revision, sent: [],
+    ...(!r.checked_at && readingOf(r) && r.total_cents !== null ? { total_read: plainMoney(r.total_cents) } : {}),
   };
 }
 
@@ -99,7 +102,7 @@ export const isBlank = (d: Draft) =>
 
 /** The same typing, whatever was sent before. */
 export const sameTyping = (a: Draft, b: Draft) => {
-  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, learned: undefined, date_check: undefined, items: kept(d) });
+  const bare = (d: Draft) => JSON.stringify({ ...d, based_on: '', sent: [], read_at: undefined, payer_set: undefined, learned: undefined, date_check: undefined, total_read: undefined, items: kept(d) });
   return bare(a) === bare(b);
 };
 
@@ -142,9 +145,11 @@ export function offeredTotal(d: Draft): string | null {
 /**
  * A total read far too big: ten times or more what the items, tax and tip come to, with their digits in it in order
  * (37.70 read as 37170.00). Then what they come to is offered as the total, and no item is offered a fix.
+ * Only while the total box still holds what was read from the photo: never a total a person typed (gate R1).
  */
 export function misreadTotal(d: Draft): string | null {
   const T = parseMoney(d.total);
+  if (T === null || d.total_read === undefined || T !== parseMoney(d.total_read)) return null;
   const sum = suggestedTotal(kept(d).map(asItem), parseMoney(d.extra));
   if (T === null || sum === null || sum <= 0 || T < sum * 10) return null;
   const digits = (c: number) => String(c);
@@ -165,6 +170,7 @@ export function fillFromReading(d: Draft, old: Draft, read: Draft): void {
   d.date_check = read.date_check && d.date === read.date_check ? read.date_check : undefined;
   if (noItems(d) || JSON.stringify(kept(d)) === JSON.stringify(old.items)) d.items = read.items;
   d.read_at = read.read_at ?? '';
+  d.total_read = read.total_read;
   // The learned marks go with the boxes that took the reading.
   const marks: NonNullable<Draft['learned']> = {};
   if (read.learned?.store !== undefined && d.store === read.store) marks.store = read.learned.store;

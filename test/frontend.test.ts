@@ -223,22 +223,39 @@ test('bug hunt L-C: a draft whose save reached the Sheet is done; one typed on a
 
 test('bug hunt M2: a total read far too big offers what the items and tax come to, never an item price bigger than all of them', () => {
   // IHOP b4-014: printed 37.70, read 37170.00; items and tax come to it exactly.
-  const d = readDraft(readItem(1, 2000), readItem(2, 2621, true));
-  assert.equal(moneyOf(d).diff, 0);
-  d.total = '48186.00';
+  const items = [readItem(1, 2000), readItem(2, 2621, true)];
+  assert.equal(moneyOf(draftOf(READ, items)).diff, 0);
+  const readAs = (cents: number) => draftOf({ ...READ, total_cents: cents }, items);
+  let d = readAs(4818600);
   assert.equal(misreadTotal(d), '48.86');
   assert.equal(doubtfulItem(d), null, 'no "Change it to $48,159.79" on an item');
-  d.total = '488.60';
-  assert.equal(misreadTotal(d), '48.86', 'a slipped point too');
+  assert.equal(misreadTotal(readAs(48860)), '48.86', 'a slipped point too');
   // Not when the digits are other ones, nor when the total is only a little off: then the unsure line is still the fix.
-  d.total = '99999.00';
-  assert.equal(misreadTotal(d), null);
-  d.total = '55.86';
+  assert.equal(misreadTotal(readAs(9999900)), null);
+  d = readAs(5586);
   assert.equal(misreadTotal(d), null);
   assert.equal(doubtfulItem(d), d.items[1]);
   assert.equal(fixFor(d, d.items[1]!), '33.21');
   // Typed by hand with no total: "Use $X" as before; nothing read, nothing offered.
   assert.equal(misreadTotal(newDraft(ID, 'typed', '')), null);
+});
+
+test('gate R1: a misread total is offered a fix only while the box holds what was read, never on a total a person typed', () => {
+  // Typed by hand: $120.00 and one $12.00 item.
+  const hand = withTotal('120.00');
+  hand.items = [{ ...blankItem([]), description: 'Lamp', amount: '12.00' }];
+  assert.equal(misreadTotal(hand), null, 'no "Use $12.00" on hand entry');
+  assert.equal(doubtfulItem(hand), null);
+  // Read, then the person typed another total over it.
+  const items = [readItem(1, 2000), readItem(2, 2621)];
+  const read = draftOf({ ...READ, total_cents: 4818600 }, items);
+  assert.equal(misreadTotal(read), '48.86');
+  read.total = '488.60';
+  assert.equal(misreadTotal(read), null, 'typed over');
+  read.total = '48186';
+  assert.equal(misreadTotal(read), '48.86', 'the read value, however written');
+  // Saved: the total is the person's now.
+  assert.equal(misreadTotal(draftOf({ ...READ, total_cents: 4818600, checked_at: 'now' }, items)), null);
 });
 
 test('2.1 who paid starts as the person whose receipt it is; a split starts empty; a pick stays', () => {
