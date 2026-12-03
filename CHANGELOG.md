@@ -5,6 +5,8 @@ the new version number. Versions follow x.y.z: `patch` for fixes, `minor` for ne
 need the owner to redo setup.
 
 ## Unreleased
+
+## v0.3.0 — 2026-12-03
 - Owners set up from a link: copy the template Sheet, then **Receipt Logger → 1. Set up, 2. Set passcode, 3. How to
   publish, 4. Phone link**. No terminal, no clasp, and no new release for each household (`docs/OWNER-SETUP.md`).
 - **Phone link** shows the household's link to the page, with a Copy button, and says which step is missing if the
