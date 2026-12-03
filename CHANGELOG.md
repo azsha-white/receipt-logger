@@ -52,6 +52,15 @@ need the owner to redo setup.
   which asks first and can be undone. A receipt changed after it was paid back opens only the difference. When two
   phones mark it at once, one is told the other phone did it first; nothing is counted twice. Deleting a receipt says
   what it does to Who owes.
+- Learns from your corrections: fix a store name, an item name or a category once and Save, and the next photo from
+  that store fills it in, marked Learned in green with what was read and a Use what was read link. Kept in a new
+  Learned tab (owners who set up before: run setup once more). Never learns amounts, dates, whose or who paid.
+- The phone reader asks for another photo when it is unsure of the total, keeps indented lines with the item above,
+  keeps item names as printed, and when no date is printed uses the day added, marked to check. It reads US dates
+  like May05'25, knows common chains by their own words, and offers Use $X when the total looks misread.
+- Dates are kept in the Sheet as text, so they never move a day whatever the Sheet's time zone.
+- Fixes from a hands-on bug hunt: retake then Read reads the new photo; deleting a paid-back receipt keeps the paid
+  back history right; amounts that cannot be kept say why; a photo too big to send is no longer retried forever.
 - **Open our Google Sheet** at the foot of the page once you are in. It needs a Google account the Sheet is shared
   with; everything is also on the page.
 
